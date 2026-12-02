@@ -28,7 +28,8 @@ const SILENCE_TICKS := 6 * 60
 ## host, lobby, port, bind, upnp, tunnel, join,
 ## and for automated runs: autopilot, selftest, tour, no-grab, sound, shots, shot-every,
 ## quit-after, perf, netlog, pause-at, leave-at, start-when (host: press Start once this many
-## people are in and ready), ready (client: say ready at once).
+## people are in and ready), cancel-once (host: press Cancel partway through the first countdown),
+## ready (client: press the ready button at once, or at the tick given).
 var options: Dictionary = {}
 
 var mode: Mode = Mode.SOLO
@@ -61,6 +62,8 @@ var _status: Label
 var _lobby: Lobby
 var _was_in_lobby: bool = false
 var _said_ready: bool = false
+var _cancelled_once: bool = false
+var _lobby_note: String = ""
 var _target_text: String = ""
 var _over: bool = false
 var _netlog: bool = false
@@ -261,6 +264,8 @@ func _open_lobby() -> void:
 		_lobby.start_pressed.connect(func() -> void: _server.start())
 		_lobby.cancel_pressed.connect(func() -> void: _server.cancel())
 		_lobby.upnp_pressed.connect(_lobby_upnp)
+		if str(options.get("tunnel", "")).strip_edges() != "" and _tunnel_code == "-":
+			_lobby_note = "The tunnel address typed in the menu could not be used. Paste it again here."
 		_lobby.tunnel_entered.connect(_lobby_tunnel)
 	else:
 		_lobby.ready_changed.connect(func(ready: bool) -> void: _client.set_ready(ready))
@@ -274,15 +279,27 @@ func _close_lobby() -> void:
 
 
 func _lobby_upnp() -> void:
+	_lobby_note = ""
 	if _upnp == null:
 		_upnp = UpnpPort.new()
 		_upnp.open(_port)
 
 
 func _lobby_tunnel(address: String) -> void:
+	if address == "":
+		_lobby_note = "Paste the public address your tunnel program shows, for example example.host:12345."
+		return
+	var target := JoinCode.parse_target(address)
+	if not target["ok"] or not (address.contains(".") or address.contains(":")):
+		_lobby_note = "That does not look like a tunnel address. It should be a name or number and a port, like example.host:12345."
+		return
+	if not str(target["host"]).is_valid_ip_address() and IP.resolve_hostname(target["host"], IP.TYPE_IPV4) == "":
+		_lobby_note = "Could not find '%s'. Check the address your tunnel program shows." % target["host"]
+		return
 	options["tunnel"] = address
 	_tunnel_code = ""
 	_refresh_codes()
+	_lobby_note = "Tunnel code added. Give that one to friends on another network."
 
 
 func _show_lobby() -> void:
@@ -300,7 +317,9 @@ func _show_lobby() -> void:
 		for row: Array in join_codes:
 			if row[0] != "Same network":
 				far = true
-		if _upnp != null and _upnp.state == UpnpPort.State.WORKING:
+		if _lobby_note != "":
+			notes = _lobby_note
+		elif _upnp != null and _upnp.state == UpnpPort.State.WORKING:
 			notes = "Asking the router to open port %d..." % _port
 		elif _upnp != null and _upnp.state == UpnpPort.State.FAILED:
 			notes = _upnp.problem
@@ -443,9 +462,14 @@ func _local_tick() -> void:
 			_refresh_codes()
 		if view == null:
 			# In the lobby: nothing is simulated until the countdown has run out.
-			if options.has("start-when") and _server.phase == NetProto.Phase.LOBBY \
-					and _server.player_count() >= int(options["start-when"]):
-				_server.start()
+			# Unattended runs press the same button a person would.
+			if options.has("start-when") and _lobby != null and _server.player_count() >= int(options["start-when"]):
+				if _server.phase == NetProto.Phase.LOBBY:
+					_lobby.press_action()
+				elif options.has("cancel-once") and not _cancelled_once \
+						and _server.countdown_left < 3 * _tuning.tick_rate:
+					_cancelled_once = true
+					_lobby.press_action()
 			_server.step(_inputs)
 			if _server.phase == NetProto.Phase.PLAYING:
 				_start_presentation()
@@ -503,9 +527,9 @@ func _client_tick() -> void:
 			local_id = _client.my_id
 			_open_lobby()
 			_show_lobby()
-			if options.has("ready") and not _said_ready and _ticks_run >= int(options["ready"]):
+			if options.has("ready") and not _said_ready and _ticks_run >= int(options["ready"]) \
+					and not _client.is_ready() and _lobby.press_action():
 				_said_ready = true
-				_client.set_ready(true)
 			if _shots_dir != "" and _ticks_run % _shot_every == 0:
 				_save_shot(_ticks_run, "lobby")
 			if _client.silent_ticks > SILENCE_TICKS:

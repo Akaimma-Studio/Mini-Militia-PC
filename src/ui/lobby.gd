@@ -176,6 +176,15 @@ func show_state(state: Dictionary) -> void:
 			_action.text = "Not ready after all" if mine_ready else "I am ready"
 
 
+## Presses the big button the way a click would (and like a click, does
+## nothing while it is greyed out). For unattended runs.
+func press_action() -> bool:
+	if _action == null or _action.disabled:
+		return false
+	_action.pressed.emit()
+	return true
+
+
 func _on_action() -> void:
 	var phase: int = _state.get("phase", NetProto.Phase.LOBBY)
 	if is_host:

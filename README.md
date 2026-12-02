@@ -250,7 +250,7 @@ address to.
 
 **What has been checked, and what has not.** Checked: a host and two clients on one PC over real sockets
 agree on the scoreboard tick for tick; over a simulated link with 50 to 85 ms delay each way and 8% loss a
-client's own position is off by 0.2 pixels on average, every kill arrives exactly once, and late joining,
+client's own position is off by less than a pixel on average, every kill arrives exactly once, and late joining,
 leaving and a full game behave. A full fight with eight players costs each client about 27 KB a second.
 **Not** checked: two different PCs, the firewall prompt, UPnP on a real router, and a real tunnel. Those need
 a second machine and your say-so for the router; expect to find something.
