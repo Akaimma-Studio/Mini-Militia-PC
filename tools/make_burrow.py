@@ -169,8 +169,10 @@ hints = ([{"kind": "down", "pos": [x, FLOOR]} for x in (C1, 2300, 6050, 4790, 55
          + [{"kind": "up", "pos": [x, MINE]} for x in (C1, 2300, 6050, 4830, 5500)])
 
 # --- Spawns and pickups -------------------------------------------------------------------
-# The first one must have open sky above it: the input self-test starts there.
-spawns = [[3060, SUMMIT], [170, FLOOR], [700, 2070], [1300, 1930], [1790, FLOOR], [2230, TERRACE],
+# The first one must have open sky above it and flat ground either side: the input
+# self-test starts there. The tower roof qualifies; the summit below does not (the lift
+# carries a runner down the shaft).
+spawns = [[C1 - 80, 1150], [3060, SUMMIT], [170, FLOOR], [700, 2070], [1300, 1930], [1790, FLOOR], [2230, TERRACE],
           [2580, 1660], [2400, FLOOR], [4000, FLOOR], [4180, TERRACE], [3340, SUMMIT],
           [3110, 1300], [3290, 1300], [3000, ROOM], [3400, ROOM],
           [5650, FLOOR], [5990, 1830], [6600, 1600], [6500, FLOOR],
