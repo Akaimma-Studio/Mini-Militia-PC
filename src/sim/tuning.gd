@@ -79,6 +79,12 @@ var boost_time: float = 12.0
 ## Flight and run speed multiplier while a boost pickup is active.
 var boost_speed_mult: float = 1.35
 
+# Map objects
+## Seconds a barrel hisses before it goes off once destroyed.
+var barrel_fuse: float = 0.14
+## A hazard kill is credited to the last attacker if they hit within this long.
+var hazard_credit_time: float = 5.0
+
 # Rounds
 var kill_limit: int = 15
 var match_over_time: float = 7.0

@@ -8,5 +8,7 @@
   "sniper": {"display_name": "Longshot", "kind": "bullet", "auto": true, "damage": 72, "fire_interval": 1.0, "projectile_speed": 4400, "range": 3000, "spread_deg": 0, "pellets": 1, "mag_size": 4, "reload_time": 2.3, "reserve_ammo": 12, "recoil_push": 90, "view_kick": 13, "shake": 6.0, "muzzle_length": 60, "look_ahead": 0.42, "view_style": "sniper", "sound": "shot_sniper"},
   "rocket": {"display_name": "Thumper", "kind": "rocket", "auto": true, "damage": 0, "fire_interval": 1.0, "projectile_speed": 950, "range": 2600, "spread_deg": 0, "pellets": 1, "mag_size": 2, "reload_time": 2.6, "reserve_ammo": 6, "blast_damage": 95, "blast_radius": 170, "knockback": 620, "recoil_push": 120, "view_kick": 13, "shake": 6.0, "muzzle_length": 46, "view_style": "rocket", "sound": "shot_rocket"},
   "grenade": {"display_name": "Frag", "kind": "grenade", "fire_interval": 0.6, "projectile_speed": 880, "projectile_gravity": 1500, "fuse": 1.7, "bounce": 0.42, "blast_damage": 110, "blast_radius": 190, "knockback": 680},
-  "melee": {"display_name": "Rifle butt", "kind": "melee", "damage": 55, "fire_interval": 0.45, "melee_range": 64, "knockback": 420}
+  "melee": {"display_name": "Rifle butt", "kind": "melee", "damage": 55, "fire_interval": 0.45, "melee_range": 64, "knockback": 420},
+  "barrel": {"display_name": "Barrel", "kind": "blast", "blast_damage": 90, "blast_radius": 185, "knockback": 660},
+  "hazard": {"display_name": "Lava", "kind": "hazard"}
 }

@@ -26,12 +26,28 @@ var grenade_id: StringName = &"grenade"
 ## Seconds until each map pickup is available again (0 = lying there now).
 var pickup_wait := PackedFloat32Array()
 
+# Live state of the map's interactive objects, parallel to the lists in World.
+var barrel_hp := PackedFloat32Array()
+## Seconds until a destroyed barrel returns (0 = standing there now).
+var barrel_wait := PackedFloat32Array()
+## Seconds until a lit barrel goes off (0 = not lit).
+var barrel_fuse := PackedFloat32Array()
+var barrel_lit_by := PackedInt32Array()
+var crate_hp := PackedFloat32Array()
+var crate_wait := PackedFloat32Array()
+## Where each platform is on its track, in ticks. Not derived from `tick`,
+## because a platform waits when something is in its way.
+var platform_phase := PackedInt32Array()
+
 ## First to this many kills wins the round. 0 plays forever.
 var kill_limit: int = 0
 var match_over_left: float = 0.0
 var winner_id: int = 0
 
 var _idle := InputFrame.new()
+var _plat_travel := PackedInt32Array()
+var _plat_hold := PackedInt32Array()
+var _slot_crate: Dictionary = {}  # dynamic slot -> crate index
 
 
 func _init(p_tuning: Tuning, p_weapons: WeaponDB, p_world: World, p_seed: int = 1) -> void:
@@ -44,7 +60,19 @@ func _init(p_tuning: Tuning, p_weapons: WeaponDB, p_world: World, p_seed: int = 
 		if weapons.has(StringName(w)):
 			loadout.append(StringName(w))
 	pickup_wait.resize(world.pickups.size())
-	pickup_wait.fill(0.0)
+	barrel_hp.resize(world.barrels.size())
+	barrel_wait.resize(world.barrels.size())
+	barrel_fuse.resize(world.barrels.size())
+	barrel_lit_by.resize(world.barrels.size())
+	crate_hp.resize(world.crates.size())
+	crate_wait.resize(world.crates.size())
+	platform_phase.resize(world.platforms.size())
+	for i in world.crates.size():
+		_slot_crate[world.crates[i]["slot"]] = i
+	for def in world.platforms:
+		_plat_travel.append(MapObjects.platform_travel(def, tuning.tick_rate))
+		_plat_hold.append(MapObjects.platform_hold(def, tuning.tick_rate))
+	_reset_objects()
 
 
 func add_player(id: int, player_name: String, is_bot: bool = false) -> PlayerState:
@@ -80,6 +108,7 @@ func step(inputs: Dictionary) -> void:
 			_restart_match()
 		return
 
+	_step_platforms()
 	for id in order:
 		var p: PlayerState = players[id]
 		if p.alive:
@@ -91,8 +120,11 @@ func step(inputs: Dictionary) -> void:
 			var spread_mult := tuning.crouch_spread_mult if p.crouching else 1.0
 			WeaponSystem.step(p, inp, weapons.get_def(p.weapon_id), rng, projectiles, events, dt, spread_mult)
 			_step_actions(p, inp, dt)
-			_step_pickups(p)
-			_step_vitals(p, dt)
+			_step_zones(p, dt)
+			_step_hazards(p, dt)
+			if p.alive:
+				_step_pickups(p)
+				_step_vitals(p, dt)
 		else:
 			p.respawn_left -= dt
 			if p.respawn_left <= 0.0:
@@ -102,6 +134,7 @@ func step(inputs: Dictionary) -> void:
 			pickup_wait[i] = maxf(0.0, pickup_wait[i] - dt)
 			if pickup_wait[i] == 0.0:
 				events.append({"type": &"pickup_ready", "index": i, "pos": world.pickups[i]["pos"]})
+	_step_objects(dt)
 	_step_projectiles(dt)
 
 
@@ -119,7 +152,10 @@ func apply_damage(victim: PlayerState, amount: float, attacker_id: int, weapon_i
 	var taken := amount - absorbed
 	victim.health -= taken
 	victim.hurt_wait = tuning.health_regen_delay
-	victim.last_hit_by = attacker_id
+	# Remember who hurt them last, so a fall into a hazard can be credited.
+	if attacker_id != 0 and attacker_id != victim.id:
+		victim.last_hit_by = attacker_id
+		victim.last_hit_tick = tick
 	events.append({
 		"type": &"damaged", "id": victim.id, "by": attacker_id, "amount": taken, "armor": absorbed,
 		"pos": at, "dir": dir, "weapon": weapon_id, "head": head,
@@ -189,6 +225,28 @@ func _explode(at: Vector2, def: WeaponDef, owner_id: int) -> void:
 		q.jumping = false
 		apply_damage(q, dmg, owner_id, def.id, nearest, dir)
 
+	# Barrels and crates caught in the blast.
+	for i in world.barrels.size():
+		if barrel_wait[i] > 0.0 or barrel_fuse[i] > 0.0:
+			continue
+		var r := MapObjects.barrel_rect(world.barrels[i])
+		var near_pt := Vector2(clampf(at.x, r.position.x, r.end.x), clampf(at.y, r.position.y, r.end.y))
+		var d := at.distance_to(near_pt)
+		if d < def.blast_radius and world.line_clear(at, r.get_center()):
+			_damage_barrel(i, def.blast_damage * (0.25 + 0.75 * (1.0 - d / def.blast_radius)), owner_id)
+	for i in world.crates.size():
+		if crate_wait[i] > 0.0:
+			continue
+		var r: Rect2 = world.crates[i]["rect"]
+		var near_pt := Vector2(clampf(at.x, r.position.x, r.end.x), clampf(at.y, r.position.y, r.end.y))
+		var d := at.distance_to(near_pt)
+		if d >= def.blast_radius:
+			continue
+		# Clear if nothing is in the way, or the first thing in the way is this crate.
+		var t := world.segment_cast(at, r.get_center())
+		if t < 0.0 or world.last_dyn == world.crates[i]["slot"]:
+			_damage_crate(i, def.blast_damage * (0.25 + 0.75 * (1.0 - d / def.blast_radius)), owner_id)
+
 
 # --- Spawning and rounds ----------------------------------------------------
 
@@ -212,6 +270,13 @@ func _spawn(p: PlayerState) -> void:
 	p.grenades = tuning.grenades_start
 	p.throw_wait = 0.0
 	p.melee_wait = 0.0
+	p.pad_wait = 0.0
+	p.ring_wait = 0.0
+	p.tele_wait = 0.0
+	p.tele_door = -1
+	p.hazard_wait = 0.0
+	p.last_hit_by = 0
+	p.last_hit_tick = 0
 	WeaponSystem.give_loadout(p, loadout, weapons)
 	events.append({"type": &"spawned", "id": p.id, "pos": p.pos})
 
@@ -244,6 +309,7 @@ func _restart_match() -> void:
 	match_over_left = 0.0
 	projectiles.clear()
 	pickup_wait.fill(0.0)
+	_reset_objects()
 	for id in order:
 		var p: PlayerState = players[id]
 		p.kills = 0
@@ -254,6 +320,24 @@ func _restart_match() -> void:
 	for id in order:
 		_spawn(players[id])
 	events.append({"type": &"match_start"})
+
+
+## Puts every interactive object back to how the map file describes it.
+func _reset_objects() -> void:
+	pickup_wait.fill(0.0)
+	for i in world.barrels.size():
+		barrel_hp[i] = world.barrels[i]["health"]
+		barrel_wait[i] = 0.0
+		barrel_fuse[i] = 0.0
+		barrel_lit_by[i] = 0
+	for i in world.crates.size():
+		crate_hp[i] = world.crates[i]["health"]
+		crate_wait[i] = 0.0
+		world.dyn_on[world.crates[i]["slot"]] = 1
+	for i in world.platforms.size():
+		var def := world.platforms[i]
+		platform_phase[i] = def["phase"]
+		world.dyn[def["slot"]] = Rect2(MapObjects.platform_pos(def, platform_phase[i], _plat_travel[i], _plat_hold[i]), def["size"])
 
 
 # --- Per-player systems -----------------------------------------------------
@@ -316,7 +400,114 @@ func _step_actions(p: PlayerState, inp: InputFrame, dt: float) -> void:
 				q.vel += dir * mdef.knockback + Vector2(0.0, -140.0)
 				q.on_ground = false
 				hit = true
+		# Barrels and crates within reach of the swing.
+		for i in world.barrels.size():
+			if barrel_wait[i] <= 0.0 and barrel_fuse[i] <= 0.0 and _in_swing(origin, dir, MapObjects.barrel_rect(world.barrels[i]), mdef.melee_range):
+				_damage_barrel(i, mdef.damage, p.id)
+				hit = true
+		for i in world.crates.size():
+			if crate_wait[i] <= 0.0 and _in_swing(origin, dir, world.crates[i]["rect"], mdef.melee_range):
+				_damage_crate(i, mdef.damage, p.id)
+				hit = true
 		events.append({"type": &"melee", "id": p.id, "pos": origin, "dir": dir, "hit": hit})
+
+
+func _in_swing(origin: Vector2, dir: Vector2, r: Rect2, reach: float) -> bool:
+	var near_pt := Vector2(clampf(origin.x, r.position.x, r.end.x), clampf(origin.y, r.position.y, r.end.y))
+	var to := near_pt - origin
+	return to.length() <= reach and (to.length() < 8.0 or to.normalized().dot(dir) > 0.25)
+
+
+## Clears the bits of state that would otherwise swallow a launch: a pending
+## jump, or the early-release cut that shortens one.
+func _launch(p: PlayerState) -> void:
+	p.jumping = false
+	p.on_ground = false
+	p.coyote = 0.0
+	p.jump_buffer = 0.0
+
+
+## Launch pads, boost rings and teleporters.
+func _step_zones(p: PlayerState, dt: float) -> void:
+	p.pad_wait = maxf(0.0, p.pad_wait - dt)
+	p.ring_wait = maxf(0.0, p.ring_wait - dt)
+	p.tele_wait = maxf(0.0, p.tele_wait - dt)
+	var b := p.box(tuning)
+
+	if p.pad_wait <= 0.0:
+		for i in world.pads.size():
+			var pad := world.pads[i]
+			if b.intersects(pad["rect"]):
+				p.vel = pad["vel"]
+				p.pad_wait = pad["delay"]
+				_launch(p)
+				events.append({"type": &"pad", "id": p.id, "index": i, "pos": p.pos})
+				break
+
+	if p.ring_wait <= 0.0:
+		for i in world.rings.size():
+			var ring := world.rings[i]
+			var radius: float = ring["radius"]
+			if p.pos.distance_squared_to(ring["pos"]) > radius * radius:
+				continue
+			var speed := p.vel.length()
+			var dir := p.vel / speed if speed > 60.0 else Vector2.UP
+			var cap: float = ring["max_speed"]
+			# Speed up toward the cap; never slow down someone already faster.
+			p.vel = dir * maxf(speed, minf(speed + float(ring["boost"]), cap))
+			p.ring_wait = ring["delay"]
+			_launch(p)
+			events.append({"type": &"ring", "id": p.id, "index": i, "pos": ring["pos"], "dir": dir})
+			break
+
+	# After arriving you must step out of the door before any door works again.
+	if p.tele_door >= 0:
+		var arrived: Dictionary = world.teleporters[p.tele_door / 2]
+		var at_door: Vector2 = arrived["b"] if p.tele_door % 2 == 1 else arrived["a"]
+		if not b.intersects(MapObjects.door_rect(at_door, arrived["size"])):
+			p.tele_door = -1
+	if p.tele_wait <= 0.0 and p.tele_door < 0:
+		for i in world.teleporters.size():
+			var tp := world.teleporters[i]
+			for side in 2:
+				var here: Vector2 = tp["a"] if side == 0 else tp["b"]
+				if not b.intersects(MapObjects.door_rect(here, tp["size"])):
+					continue
+				var there: Vector2 = tp["b"] if side == 0 else tp["a"]
+				var target := there - Vector2(0.0, tuning.body_half_h)
+				if world.box_blocked(Rect2(target.x - tuning.body_half_w, target.y - tuning.body_half_h,
+						tuning.body_half_w * 2.0, tuning.body_half_h * 2.0)):
+					continue  # something is standing in the way at the far end
+				var from := p.pos
+				p.pos = target
+				p.tele_wait = tp["delay"]
+				p.tele_door = i * 2 + (1 - side)
+				events.append({"type": &"teleport", "id": p.id, "index": i, "from": from, "to": target})
+				return
+
+
+## Lava and the like. Damage comes in beats, not every tick. A kill is credited
+## to whoever hit the victim last, if that was recent; otherwise nobody.
+func _step_hazards(p: PlayerState, dt: float) -> void:
+	p.hazard_wait = maxf(0.0, p.hazard_wait - dt)
+	if p.hazard_wait > 0.0 or world.hazards.is_empty():
+		return
+	var b := p.box(tuning)
+	for h in world.hazards:
+		if not b.intersects(h["rect"]):
+			continue
+		var recent := p.last_hit_by != 0 and (tick - p.last_hit_tick) <= int(tuning.hazard_credit_time * tuning.tick_rate)
+		var by := p.last_hit_by if recent else p.id
+		p.hazard_wait = h["interval"]
+		apply_damage(p, 100000.0 if h["kill"] else float(h["damage"]), by, &"hazard", p.pos, Vector2.UP)
+		return
+
+
+func hazard_at(box: Rect2) -> bool:
+	for h in world.hazards:
+		if box.intersects(h["rect"]):
+			return true
+	return false
 
 
 ## Walking over a pickup takes it when it is useful. No key is involved.
@@ -377,8 +568,8 @@ func _take_weapon(p: PlayerState, def: WeaponDef) -> bool:
 			p.reserve = def.reserve_ammo
 		return true
 	if p.inv_ids.size() < tuning.max_weapons:
-		var slot := WeaponSystem.add_weapon(p, def)
-		WeaponSystem.switch_to(p, slot, tuning.switch_time, events)
+		var free_slot := WeaponSystem.add_weapon(p, def)
+		WeaponSystem.switch_to(p, free_slot, tuning.switch_time, events)
 		return true
 	# No room: a carried gun makes way for the new one. Never the unlimited
 	# sidearm, and the gun in hand only when there is nothing else to drop.
@@ -399,6 +590,137 @@ func _take_weapon(p: PlayerState, def: WeaponDef) -> bool:
 		p.cooldown = tuning.switch_time
 		events.append({"type": &"switch", "id": p.id, "weapon": p.weapon_id})
 	return true
+
+
+# --- Map objects ------------------------------------------------------------
+
+## Moves every platform one tick along its track, carrying whoever stands on
+## it. A platform never pushes or crushes: if a rider would be carried into
+## something, or anyone is in the way, it waits where it is.
+func _step_platforms() -> void:
+	if world.platforms.is_empty():
+		return
+	var hw := tuning.body_half_w
+	var hh := tuning.body_half_h
+	for i in world.platforms.size():
+		var def := world.platforms[i]
+		var slot: int = def["slot"]
+		var old := world.dyn[slot]
+		var next := Rect2(MapObjects.platform_pos(def, platform_phase[i] + 1, _plat_travel[i], _plat_hold[i]), def["size"])
+		if next.position == old.position:
+			platform_phase[i] += 1
+			continue
+		var delta := next.position - old.position
+
+		var riders: Array[PlayerState] = []
+		for id in order:
+			var p: PlayerState = players[id]
+			if p.alive and p.on_ground and absf(p.pos.y + hh - old.position.y) < 0.5 \
+					and p.pos.x + hw > old.position.x and p.pos.x - hw < old.end.x:
+				riders.append(p)
+
+		# Commit first: free-space tests below must see the platform where it will be.
+		world.dyn[slot] = next
+		var blocked := false
+		var targets: Array[Vector2] = []
+		for p in riders:
+			var ty := next.position.y - hh
+			var tx := p.pos.x + delta.x
+			if world.box_blocked(Rect2(tx - hw, ty - hh, hw * 2.0, hh * 2.0)):
+				tx = p.pos.x  # cannot be carried sideways: the platform slides out from under
+				if world.box_blocked(Rect2(tx - hw, ty - hh, hw * 2.0, hh * 2.0)):
+					blocked = true
+					break
+			targets.append(Vector2(tx, ty))
+		if not blocked:
+			for id in order:
+				var q: PlayerState = players[id]
+				if q.alive and not riders.has(q) and q.box(tuning).intersects(next):
+					blocked = true
+					break
+		if blocked:
+			world.dyn[slot] = old
+			continue
+
+		for k in riders.size():
+			riders[k].pos = targets[k]
+		platform_phase[i] += 1
+		# Grenades lying where the platform now is are nudged to its leading face.
+		for pr in projectiles:
+			if pr.kind == &"grenade" and next.has_point(pr.pos):
+				if absf(delta.y) >= absf(delta.x):
+					pr.pos.y = (next.position.y - 0.6) if delta.y < 0.0 else (next.end.y + 0.6)
+				else:
+					pr.pos.x = (next.end.x + 0.6) if delta.x > 0.0 else (next.position.x - 0.6)
+		if next.position == def["from"] or next.position == def["to"]:
+			events.append({"type": &"platform_stop", "index": i, "pos": next.get_center()})
+
+
+func _damage_barrel(i: int, amount: float, by: int) -> void:
+	if barrel_wait[i] > 0.0 or barrel_fuse[i] > 0.0:
+		return
+	barrel_hp[i] -= amount
+	if barrel_hp[i] <= 0.0:
+		# A short fuse rather than an instant blast, so a row of barrels goes
+		# off one after another, and credit passes down the chain.
+		barrel_fuse[i] = tuning.barrel_fuse
+		barrel_lit_by[i] = by
+		events.append({"type": &"barrel_lit", "index": i, "pos": MapObjects.barrel_rect(world.barrels[i]).get_center(), "by": by})
+
+
+func _damage_crate(i: int, amount: float, by: int) -> void:
+	if crate_wait[i] > 0.0:
+		return
+	crate_hp[i] -= amount
+	if crate_hp[i] <= 0.0:
+		var def := world.crates[i]
+		world.dyn_on[def["slot"]] = 0
+		crate_wait[i] = def["respawn"]
+		var r: Rect2 = def["rect"]
+		events.append({"type": &"object_destroyed", "kind": &"crate", "index": i, "pos": r.get_center(), "by": by})
+
+
+## Fuses burning down, and broken things coming back.
+func _step_objects(dt: float) -> void:
+	for i in world.barrels.size():
+		if barrel_fuse[i] > 0.0:
+			barrel_fuse[i] -= dt
+			if barrel_fuse[i] <= 0.0:
+				barrel_fuse[i] = 0.0
+				barrel_hp[i] = 0.0
+				barrel_wait[i] = world.barrels[i]["respawn"]
+				var at := MapObjects.barrel_rect(world.barrels[i]).get_center()
+				events.append({"type": &"object_destroyed", "kind": &"barrel", "index": i, "pos": at, "by": barrel_lit_by[i]})
+				var def := weapons.get_def(&"barrel")
+				if def != null:
+					_explode(at, def, barrel_lit_by[i])
+		elif barrel_wait[i] > 0.0:
+			barrel_wait[i] -= dt
+			if barrel_wait[i] <= 0.0:
+				barrel_wait[i] = 0.0
+				barrel_hp[i] = world.barrels[i]["health"]
+				events.append({"type": &"object_respawned", "kind": &"barrel", "index": i, "pos": world.barrels[i]["pos"]})
+	for i in world.crates.size():
+		if crate_wait[i] <= 0.0:
+			continue
+		crate_wait[i] -= dt
+		if crate_wait[i] > 0.0:
+			continue
+		# Never reappear around somebody: wait until the space is empty.
+		var r: Rect2 = world.crates[i]["rect"]
+		var occupied := false
+		for id in order:
+			var q: PlayerState = players[id]
+			if q.alive and q.box(tuning).intersects(r):
+				occupied = true
+				break
+		if occupied:
+			crate_wait[i] = 0.25
+			continue
+		crate_wait[i] = 0.0
+		crate_hp[i] = world.crates[i]["health"]
+		world.dyn_on[world.crates[i]["slot"]] = 1
+		events.append({"type": &"object_respawned", "kind": &"crate", "index": i, "pos": r.get_center()})
 
 
 # --- Projectiles ------------------------------------------------------------
@@ -453,6 +775,7 @@ func _step_shot(pr: Projectile, def: WeaponDef, to: Vector2, dt: float) -> bool:
 	var head := false
 	var wall_t := world.segment_cast(pr.pos, to)
 	var wall_normal := world.last_normal
+	var wall_slot := world.last_dyn
 	if wall_t >= 0.0:
 		best_t = wall_t
 	for id in order:
@@ -472,6 +795,16 @@ func _step_shot(pr: Projectile, def: WeaponDef, to: Vector2, dt: float) -> bool:
 			best_t = t
 			hit_player = q
 			head = is_head
+	# Barrels stop shots but are not part of the terrain.
+	var hit_barrel := -1
+	for i in world.barrels.size():
+		if barrel_wait[i] > 0.0:
+			continue
+		var tb := World.segment_rect_t(pr.pos, to, MapObjects.barrel_rect(world.barrels[i]))
+		if tb >= 0.0 and tb < best_t:
+			best_t = tb
+			hit_barrel = i
+			hit_player = null
 
 	var seg := pr.pos.distance_to(to)
 	if best_t <= 1.0:
@@ -480,6 +813,9 @@ func _step_shot(pr: Projectile, def: WeaponDef, to: Vector2, dt: float) -> bool:
 		pr.travelled += seg * best_t
 		if pr.kind == &"rocket":
 			_explode(at - dir * 6.0, def, pr.owner_id)
+		elif hit_barrel >= 0:
+			events.append({"type": &"impact", "surface": &"wall", "pos": at, "dir": dir, "normal": -dir, "object": &"barrel", "index": hit_barrel})
+			_damage_barrel(hit_barrel, pr.damage * falloff(def, pr.travelled), pr.owner_id)
 		elif hit_player != null:
 			var dmg := pr.damage * falloff(def, pr.travelled)
 			if head:
@@ -487,7 +823,13 @@ func _step_shot(pr: Projectile, def: WeaponDef, to: Vector2, dt: float) -> bool:
 			events.append({"type": &"impact", "surface": &"player", "pos": at, "dir": dir, "id": hit_player.id, "head": head})
 			apply_damage(hit_player, dmg, pr.owner_id, pr.weapon_id, at, dir, head)
 		else:
-			events.append({"type": &"impact", "surface": &"wall", "pos": at, "dir": dir, "normal": wall_normal})
+			var e := {"type": &"impact", "surface": &"wall", "pos": at, "dir": dir, "normal": wall_normal}
+			if wall_slot >= 0 and _slot_crate.has(wall_slot):
+				var ci: int = _slot_crate[wall_slot]
+				e["object"] = &"crate"
+				e["index"] = ci
+				_damage_crate(ci, pr.damage * falloff(def, pr.travelled), pr.owner_id)
+			events.append(e)
 		return true
 
 	pr.pos = to

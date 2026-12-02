@@ -62,6 +62,9 @@
   "boost_time": 12,
   "boost_speed_mult": 1.35,
 
+  "barrel_fuse": 0.14,
+  "hazard_credit_time": 5,
+
   "kill_limit": 15,
   "match_over_time": 7,
   "multi_kill_window": 4

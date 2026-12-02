@@ -197,7 +197,7 @@ func test_every_map_shape_is_drawable_and_matches_its_collision() -> void:
 			continue
 		var w := MapLoader.load_file(MapLoader.MAP_DIR + file)
 		var index := 0
-		for poly in w.polys + w.backs:
+		for poly in w.polys + w.caves + w.backs:
 			index += 1
 			check(not Geometry2D.triangulate_polygon(poly).is_empty(), "%s: shape %d cannot be triangulated (does it cross itself?)" % [file, index])
 		for poly in w.polys:
@@ -218,6 +218,12 @@ func test_every_map_shape_is_drawable_and_matches_its_collision() -> void:
 					outside = swap
 				if not w.bounds.grow(-12.0).has_point(mid):
 					continue
+				var hollow := false
+				for cave in w.caves:
+					if Geometry2D.is_point_in_polygon(inside, cave) or Geometry2D.is_point_in_polygon(outside, cave):
+						hollow = true
+				if hollow:
+					continue  # a cave meets this edge; the cave check below covers it
 				check(w.is_solid(inside), "%s: %s is drawn as rock but is not solid" % [file, inside])
 				var covered := false
 				for other in w.polys:
@@ -228,6 +234,71 @@ func test_every_map_shape_is_drawable_and_matches_its_collision() -> void:
 						covered = true
 				if not covered:
 					check(not w.is_solid(outside), "%s: %s is drawn as open but is solid" % [file, outside])
+
+
+func test_cave_carves_a_walkable_tunnel() -> void:
+	var w := MapLoader.from_dict({
+		"id": "cave_test", "bounds": [0, 0, 2000, 1000],
+		"polys": [["raw", 600, 400, 1400, 400, 1400, 1000, 600, 1000]],
+		"caves": [["raw", 500, 880, 1500, 880, 1500, 1000, 500, 1000]],
+		"spawns": [[300, 1000]],
+	})
+	check(w.is_solid(Vector2(1000, 600)), "rock above the tunnel is solid")
+	check(not w.is_solid(Vector2(1000, 940)), "the tunnel is open")
+	check(w.is_solid(Vector2(1000, 870)), "the tunnel roof is solid")
+	var sim := make_sim(w)
+	var p := place(sim, 1, 300.0)
+	var f := InputFrame.new()
+	f.move_x = 1.0
+	var blocked := false
+	for i in seconds(sim, 5.0):
+		sim.step({1: f})
+		if sim.world.box_blocked(p.box(sim.tuning).grow(-0.01)):
+			blocked = true
+	check(p.pos.x > 1500.0, "walked through the hill, x=%.1f" % p.pos.x)
+	check(not blocked, "never inside the rock")
+	check(not w.line_clear(Vector2(300, 700), Vector2(1700, 700)), "a shot at the hill above the tunnel is stopped")
+	check(w.line_clear(Vector2(300, 950), Vector2(1700, 950)), "a shot along the tunnel passes")
+
+
+func test_shaping_is_repeatable_and_stays_close() -> void:
+	var square := PackedVector2Array([Vector2(0, 0), Vector2(600, 0), Vector2(600, 400), Vector2(0, 400)])
+	var a := TerrainShaper.shape(square, 4242)
+	var b := TerrainShaper.shape(square, 4242)
+	var c := TerrainShaper.shape(square, 4243)
+	check(a == b, "the same seed gives the same shape")
+	check(a != c, "a different seed gives a different shape")
+	check(a.size() > square.size() * 3, "edges are broken into pieces (%d points)" % a.size())
+	check(not Geometry2D.triangulate_polygon(a).is_empty(), "the shaped outline is still drawable")
+	var worst := 0.0
+	for p in a:
+		var d := minf(minf(absf(p.x), absf(p.x - 600.0)), minf(absf(p.y), absf(p.y - 400.0)))
+		worst = maxf(worst, d)
+	check(worst <= 60.0, "points stay near the outline the author drew (worst %.1f px)" % worst)
+	# The top edge must still be walkable end to end.
+	var steepest := 0.0
+	for i in a.size():
+		var p := a[i]
+		var q := a[(i + 1) % a.size()]
+		if p.y < 30.0 and q.y < 30.0 and minf(p.x, q.x) > 150.0 and maxf(p.x, q.x) < 450.0:
+			steepest = maxf(steepest, absf(q.y - p.y) / absf(q.x - p.x))
+	check(steepest < 0.6, "a flat edge stays gentle after shaping (steepest %.2f)" % steepest)
+
+
+func test_dynamic_solid_blocks_only_while_switched_on() -> void:
+	var w := flat_world()
+	var slot := w.add_dynamic(Rect2(600, 900, 60, 100), Rect2(600, 900, 140, 100))
+	check(w.box_blocked(Rect2(610, 950, 10, 10)), "solid while on")
+	check(not w.line_clear(Vector2(300, 950), Vector2(900, 950)), "stops a ray while on")
+	check(w.last_dyn == slot, "the ray reports which one it hit")
+	near(w.ground_below(Vector2(630, 500)), 900.0, 0.001, "its top is ground")
+	w.dyn_on[slot] = 0
+	check(not w.box_blocked(Rect2(610, 950, 10, 10)), "open once switched off")
+	check(w.line_clear(Vector2(300, 950), Vector2(900, 950)), "rays pass once switched off")
+	w.dyn_on[slot] = 1
+	w.dyn[slot] = Rect2(640, 900, 60, 100)
+	check(not w.box_blocked(Rect2(605, 950, 10, 10)), "follows the rectangle when it moves")
+	check(w.box_blocked(Rect2(680, 950, 10, 10)), "and blocks at the new place")
 
 
 func test_bots_play_every_map_without_getting_stuck_in_terrain() -> void:

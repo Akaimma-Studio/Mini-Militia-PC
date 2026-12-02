@@ -24,6 +24,8 @@ var _slot_timer: float = 0.0
 var _los_timer: int = 0
 var _los_target: int = -1
 var _los: bool = false
+var _danger_ahead: bool = false
+var _danger_below: bool = false
 var _want_slot: int = 0
 
 
@@ -52,6 +54,7 @@ func think(sim: GameSim, me: PlayerState) -> InputFrame:
 		_los_target = target.id
 		_los = sim.world.line_clear(eye, target.pos)
 	var has_los := _los
+	var refreshed := _los_timer == 4
 
 	# --- Horizontal: close in, back off, or strafe at a comfortable range ---
 	_strafe_timer -= dt
@@ -90,6 +93,17 @@ func think(sim: GameSim, me: PlayerState) -> InputFrame:
 			_inp.jet = true
 	elif not me.on_ground and me.vel.y > 700.0 and me.fuel > 20.0:
 		_inp.jet = true  # soften long falls
+
+	# --- Hazards: do not walk or drop into lava ---
+	if refreshed and not sim.world.hazards.is_empty():
+		var body := me.box(sim.tuning)
+		_danger_ahead = sim.hazard_at(Rect2(body.position.x + want_x * 56.0, body.position.y, body.size.x, body.size.y + 180.0))
+		_danger_below = sim.hazard_at(Rect2(body.position.x, body.position.y, body.size.x, body.size.y + 280.0))
+	if _danger_ahead or _danger_below:
+		_inp.jet = true
+		_inp.jump = me.on_ground
+		if _danger_ahead and not _danger_below and me.on_ground:
+			_inp.move_x = -want_x  # back away from the edge rather than step off it
 
 	# --- Aim: track with a turn-rate limit and a wandering error ---
 	_err_timer -= dt

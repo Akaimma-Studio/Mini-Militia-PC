@@ -1,12 +1,16 @@
 class_name World
 extends RefCounted
-## Static collision geometry for one map, plus every query the simulation needs.
+## Collision geometry for one map, plus every query the simulation needs.
 ##
-## Terrain comes in two kinds:
+## Terrain comes in three kinds:
 ##  - `solids`: axis-aligned rectangles (walkways, walls, forts), kept exact.
-##  - `polys`: free-form rock shapes with slopes. These are sliced into narrow
-##    vertical columns of solid spans, exact in height and COL_W wide.
-## Both are indexed by x, so a query only looks at what is near it. Nothing
+##  - `polys` minus `caves`: free-form rock with slopes and tunnels. These are
+##    sliced into narrow vertical columns of solid spans, exact in height and
+##    COL_W wide.
+##  - `dyn`: a small table of rectangles that can move or switch off during a
+##    match (crates, moving platforms). The simulation owns their state; this
+##    class only answers queries against wherever they currently are.
+## Everything is indexed by x, so a query only looks at what is near it. Nothing
 ## outside this class walks the lists, which keeps movement cheap to re-run
 ## (needed for client prediction and server reconciliation).
 
@@ -27,24 +31,50 @@ var solid_styles: Array[String] = []
 var map_solid_count: int = 0
 ## Free-form solid rock, each a simple polygon.
 var polys: Array[PackedVector2Array] = []
-## Scenery only: darker rock drawn behind everything (cave walls, pillars).
+## Hollows cut out of the rock: tunnels and rooms.
+var caves: Array[PackedVector2Array] = []
+## Scenery only: darker rock drawn behind everything.
 var backs: Array[PackedVector2Array] = []
 ## Scenery only: each is {pos: Vector2, color: Color}.
 var flags: Array[Dictionary] = []
+## Scenery only: each is {kind: String, pos: Vector2}.
+var props: Array[Dictionary] = []
 
 ## Feet positions.
 var spawns: Array[Vector2] = []
 ## Each is {kind: StringName, item: StringName, pos: Vector2 (ground point), respawn: float}.
-## kind is weapon, health, armor, boost or grenades; item is the weapon id for weapons.
 var pickups: Array[Dictionary] = []
+
+# Interactive objects. These are definitions; their live state is in GameSim.
+## {rect: Rect2, vel: Vector2, delay: float}
+var pads: Array[Dictionary] = []
+## {pos: Vector2, radius: float, boost: float, max_speed: float, delay: float}
+var rings: Array[Dictionary] = []
+## {a: Vector2, b: Vector2 (ground points), size: Vector2, delay: float}
+var teleporters: Array[Dictionary] = []
+## {rect: Rect2, kill: bool, damage: float, interval: float, kind: String}
+var hazards: Array[Dictionary] = []
+## {pos: Vector2 (ground point), health: float, respawn: float}
+var barrels: Array[Dictionary] = []
+## {rect: Rect2, health: float, respawn: float, slot: int}
+var crates: Array[Dictionary] = []
+## {from: Vector2, to: Vector2 (top-left corners), size: Vector2, speed: float, pause: float, phase: int, slot: int}
+var platforms: Array[Dictionary] = []
+
+## Dynamic solids: where each slot is now, and whether it is solid at all.
+var dyn: Array[Rect2] = []
+var dyn_on := PackedByteArray()
 
 ## Surface normal of the last segment_cast hit.
 var last_normal: Vector2 = Vector2.ZERO
+## Dynamic slot hit by the last segment_cast, or -1 for static terrain.
+var last_dyn: int = -1
 ## Whether the last resolve_x / resolve_y call touched anything.
 var last_hit: bool = false
 
 var _bx0: float = 0.0
 var _buckets: Array[PackedInt32Array] = []
+var _dyn_buckets: Array[PackedInt32Array] = []
 var _cx0: float = 0.0
 ## Per column: solid spans as y0, y1, y0, y1 ... sorted from the top down.
 var _cols: Array[PackedFloat32Array] = []
@@ -52,7 +82,7 @@ var _col_normal: Vector2 = Vector2.ZERO
 
 
 ## Walls off the play area and builds the lookup tables. Call once after
-## filling in bounds, solids and polys.
+## filling in bounds, solids, polys and caves.
 func seal_bounds(thickness: float = 600.0) -> void:
 	map_solid_count = solids.size()
 	var b := bounds
@@ -67,8 +97,10 @@ func _build_index(margin: float) -> void:
 	_bx0 = bounds.position.x - margin - BUCKET_W
 	var count := int(ceil((bounds.size.x + (margin + BUCKET_W) * 2.0) / BUCKET_W))
 	_buckets.clear()
+	_dyn_buckets.clear()
 	for i in count:
 		_buckets.append(PackedInt32Array())
+		_dyn_buckets.append(PackedInt32Array())
 	for i in solids.size():
 		var r := solids[i]
 		for b in range(_bucket(r.position.x), _bucket(r.end.x) + 1):
@@ -80,12 +112,27 @@ func _build_index(margin: float) -> void:
 	_cx0 = bounds.position.x
 	var ncols := int(ceil(bounds.size.x / COL_W))
 	var raw: Array = []
+	var cut: Array = []
 	for c in ncols:
 		raw.append([])
+		cut.append([])
 	for poly in polys:
 		_slice_polygon(poly, raw)
+	for cave in caves:
+		_slice_polygon(cave, cut)
 	for c in ncols:
-		_cols.append(_merge_spans(raw[c]))
+		_cols.append(_subtract_spans(_merge_spans(raw[c]), _merge_spans(cut[c])))
+
+
+## Adds a dynamic solid and returns its slot. `sweep` is every place it can
+## ever be, so it only has to be indexed once. Call after seal_bounds.
+func add_dynamic(rect: Rect2, sweep: Rect2) -> int:
+	var slot := dyn.size()
+	dyn.append(rect)
+	dyn_on.append(1)
+	for b in range(_bucket(sweep.position.x), _bucket(sweep.end.x) + 1):
+		_dyn_buckets[b].append(slot)
+	return slot
 
 
 ## Cuts a polygon into per-column spans by sampling the middle of each column.
@@ -135,6 +182,33 @@ func _merge_spans(spans: Array) -> PackedFloat32Array:
 	return out
 
 
+## Removes the `cut` spans (both lists sorted and merged) from the solid ones.
+func _subtract_spans(solid: PackedFloat32Array, cut: PackedFloat32Array) -> PackedFloat32Array:
+	if cut.is_empty() or solid.is_empty():
+		return solid
+	var out := PackedFloat32Array()
+	var k := 0
+	while k < solid.size():
+		var a := solid[k]
+		var b := solid[k + 1]
+		var j := 0
+		while j < cut.size() and a < b:
+			var c := cut[j]
+			var d := cut[j + 1]
+			j += 2
+			if d <= a or c >= b:
+				continue
+			if c - a > 0.01:
+				out.append(a)
+				out.append(c)
+			a = maxf(a, d)
+		if b - a > 0.01:
+			out.append(a)
+			out.append(b)
+		k += 2
+	return out
+
+
 func _bucket(x: float) -> int:
 	return clampi(int(floor((x - _bx0) / BUCKET_W)), 0, _buckets.size() - 1)
 
@@ -142,23 +216,29 @@ func _bucket(x: float) -> int:
 # --- Area queries -------------------------------------------------------------
 
 func box_blocked(box: Rect2) -> bool:
-	for b in range(_bucket(box.position.x), _bucket(box.end.x) + 1):
+	var b0 := _bucket(box.position.x)
+	var b1 := _bucket(box.end.x)
+	for b in range(b0, b1 + 1):
 		for i in _buckets[b]:
 			if box.intersects(solids[i]):
 				return true
-	if _cols.is_empty():
-		return false
-	var c0 := maxi(0, int(floor((box.position.x - _cx0) / COL_W)))
-	var c1 := mini(_cols.size() - 1, int(ceil((box.end.x - _cx0) / COL_W)) - 1)
-	var top := box.position.y
-	var bot := box.end.y
-	for c in range(c0, c1 + 1):
-		var iv := _cols[c]
-		var k := 0
-		while k < iv.size():
-			if iv[k] < bot and iv[k + 1] > top:
-				return true
-			k += 2
+	if not _cols.is_empty():
+		var c0 := maxi(0, int(floor((box.position.x - _cx0) / COL_W)))
+		var c1 := mini(_cols.size() - 1, int(ceil((box.end.x - _cx0) / COL_W)) - 1)
+		var top := box.position.y
+		var bot := box.end.y
+		for c in range(c0, c1 + 1):
+			var iv := _cols[c]
+			var k := 0
+			while k < iv.size():
+				if iv[k] < bot and iv[k + 1] > top:
+					return true
+				k += 2
+	if not dyn.is_empty():
+		for b in range(b0, b1 + 1):
+			for s in _dyn_buckets[b]:
+				if dyn_on[s] != 0 and box.intersects(dyn[s]):
+					return true
 	return false
 
 
@@ -170,24 +250,30 @@ func is_solid(p: Vector2) -> bool:
 ## nothing. Used to decide whether an obstacle is low enough to step onto.
 func step_top(box: Rect2) -> float:
 	var best := INF
-	for b in range(_bucket(box.position.x), _bucket(box.end.x) + 1):
+	var b0 := _bucket(box.position.x)
+	var b1 := _bucket(box.end.x)
+	for b in range(b0, b1 + 1):
 		for i in _buckets[b]:
 			var s := solids[i]
 			if box.intersects(s) and s.position.y < best:
 				best = s.position.y
-	if _cols.is_empty():
-		return best
-	var c0 := maxi(0, int(floor((box.position.x - _cx0) / COL_W)))
-	var c1 := mini(_cols.size() - 1, int(ceil((box.end.x - _cx0) / COL_W)) - 1)
-	var top := box.position.y
-	var bot := box.end.y
-	for c in range(c0, c1 + 1):
-		var iv := _cols[c]
-		var k := 0
-		while k < iv.size():
-			if iv[k] < bot and iv[k + 1] > top and iv[k] < best:
-				best = iv[k]
-			k += 2
+	if not _cols.is_empty():
+		var c0 := maxi(0, int(floor((box.position.x - _cx0) / COL_W)))
+		var c1 := mini(_cols.size() - 1, int(ceil((box.end.x - _cx0) / COL_W)) - 1)
+		var top := box.position.y
+		var bot := box.end.y
+		for c in range(c0, c1 + 1):
+			var iv := _cols[c]
+			var k := 0
+			while k < iv.size():
+				if iv[k] < bot and iv[k + 1] > top and iv[k] < best:
+					best = iv[k]
+				k += 2
+	if not dyn.is_empty():
+		for b in range(b0, b1 + 1):
+			for s in _dyn_buckets[b]:
+				if dyn_on[s] != 0 and box.intersects(dyn[s]) and dyn[s].position.y < best:
+					best = dyn[s].position.y
 	return best
 
 
@@ -197,28 +283,38 @@ func resolve_x(y: float, hw: float, hh: float, nx: float, going_right: bool) -> 
 	last_hit = false
 	var top := y - hh
 	var bot := y + hh
-	for b in range(_bucket(nx - hw), _bucket(nx + hw) + 1):
+	var b0 := _bucket(nx - hw)
+	var b1 := _bucket(nx + hw)
+	for b in range(b0, b1 + 1):
 		for i in _buckets[b]:
 			var s := solids[i]
 			if nx + hw > s.position.x and nx - hw < s.end.x and bot > s.position.y and top < s.end.y:
 				nx = (s.position.x - hw) if going_right else (s.end.x + hw)
 				last_hit = true
-	if _cols.is_empty():
-		return nx
-	var c0 := maxi(0, int(floor((nx - hw - _cx0) / COL_W)))
-	var c1 := mini(_cols.size() - 1, int(ceil((nx + hw - _cx0) / COL_W)) - 1)
-	if going_right:
-		for c in range(c0, c1 + 1):
-			if _col_overlaps(c, top, bot):
-				nx = minf(nx, _cx0 + c * COL_W - hw)
-				last_hit = true
-				break
-	else:
-		for c in range(c1, c0 - 1, -1):
-			if _col_overlaps(c, top, bot):
-				nx = maxf(nx, _cx0 + (c + 1) * COL_W + hw)
-				last_hit = true
-				break
+	if not _cols.is_empty():
+		var c0 := maxi(0, int(floor((nx - hw - _cx0) / COL_W)))
+		var c1 := mini(_cols.size() - 1, int(ceil((nx + hw - _cx0) / COL_W)) - 1)
+		if going_right:
+			for c in range(c0, c1 + 1):
+				if _col_overlaps(c, top, bot):
+					nx = minf(nx, _cx0 + c * COL_W - hw)
+					last_hit = true
+					break
+		else:
+			for c in range(c1, c0 - 1, -1):
+				if _col_overlaps(c, top, bot):
+					nx = maxf(nx, _cx0 + (c + 1) * COL_W + hw)
+					last_hit = true
+					break
+	if not dyn.is_empty():
+		for b in range(b0, b1 + 1):
+			for si in _dyn_buckets[b]:
+				if dyn_on[si] == 0:
+					continue
+				var d := dyn[si]
+				if nx + hw > d.position.x and nx - hw < d.end.x and bot > d.position.y and top < d.end.y:
+					nx = (d.position.x - hw) if going_right else (d.end.x + hw)
+					last_hit = true
 	return nx
 
 
@@ -228,24 +324,34 @@ func resolve_y(x: float, hw: float, hh: float, ny: float, going_down: bool) -> f
 	last_hit = false
 	var left := x - hw
 	var right := x + hw
-	for b in range(_bucket(left), _bucket(right) + 1):
+	var b0 := _bucket(left)
+	var b1 := _bucket(right)
+	for b in range(b0, b1 + 1):
 		for i in _buckets[b]:
 			var s := solids[i]
 			if right > s.position.x and left < s.end.x and ny + hh > s.position.y and ny - hh < s.end.y:
 				ny = (s.position.y - hh) if going_down else (s.end.y + hh)
 				last_hit = true
-	if _cols.is_empty():
-		return ny
-	var c0 := maxi(0, int(floor((left - _cx0) / COL_W)))
-	var c1 := mini(_cols.size() - 1, int(ceil((right - _cx0) / COL_W)) - 1)
-	for c in range(c0, c1 + 1):
-		var iv := _cols[c]
-		var k := 0
-		while k < iv.size():
-			if iv[k] < ny + hh and iv[k + 1] > ny - hh:
-				ny = (iv[k] - hh) if going_down else (iv[k + 1] + hh)
-				last_hit = true
-			k += 2
+	if not _cols.is_empty():
+		var c0 := maxi(0, int(floor((left - _cx0) / COL_W)))
+		var c1 := mini(_cols.size() - 1, int(ceil((right - _cx0) / COL_W)) - 1)
+		for c in range(c0, c1 + 1):
+			var iv := _cols[c]
+			var k := 0
+			while k < iv.size():
+				if iv[k] < ny + hh and iv[k + 1] > ny - hh:
+					ny = (iv[k] - hh) if going_down else (iv[k + 1] + hh)
+					last_hit = true
+				k += 2
+	if not dyn.is_empty():
+		for b in range(b0, b1 + 1):
+			for si in _dyn_buckets[b]:
+				if dyn_on[si] == 0:
+					continue
+				var d := dyn[si]
+				if right > d.position.x and left < d.end.x and ny + hh > d.position.y and ny - hh < d.end.y:
+					ny = (d.position.y - hh) if going_down else (d.end.y + hh)
+					last_hit = true
 	return ny
 
 
@@ -255,29 +361,39 @@ func first_top_between(x: float, hw: float, y_from: float, y_to: float) -> float
 	var best := INF
 	var left := x - hw
 	var right := x + hw
-	for b in range(_bucket(left), _bucket(right) + 1):
+	var b0 := _bucket(left)
+	var b1 := _bucket(right)
+	for b in range(b0, b1 + 1):
 		for i in _buckets[b]:
 			var s := solids[i]
 			if right > s.position.x and left < s.end.x and s.position.y >= y_from and s.position.y <= y_to and s.position.y < best:
 				best = s.position.y
-	if _cols.is_empty():
-		return best
-	var c0 := maxi(0, int(floor((left - _cx0) / COL_W)))
-	var c1 := mini(_cols.size() - 1, int(ceil((right - _cx0) / COL_W)) - 1)
-	for c in range(c0, c1 + 1):
-		var iv := _cols[c]
-		var k := 0
-		while k < iv.size():
-			if iv[k] >= y_from and iv[k] <= y_to and iv[k] < best:
-				best = iv[k]
-			k += 2
+	if not _cols.is_empty():
+		var c0 := maxi(0, int(floor((left - _cx0) / COL_W)))
+		var c1 := mini(_cols.size() - 1, int(ceil((right - _cx0) / COL_W)) - 1)
+		for c in range(c0, c1 + 1):
+			var iv := _cols[c]
+			var k := 0
+			while k < iv.size():
+				if iv[k] >= y_from and iv[k] <= y_to and iv[k] < best:
+					best = iv[k]
+				k += 2
+	if not dyn.is_empty():
+		for b in range(b0, b1 + 1):
+			for si in _dyn_buckets[b]:
+				if dyn_on[si] == 0:
+					continue
+				var d := dyn[si]
+				if right > d.position.x and left < d.end.x and d.position.y >= y_from and d.position.y <= y_to and d.position.y < best:
+					best = d.position.y
 	return best
 
 
 ## Y of the first surface found straight below a point, or INF.
 func ground_below(p: Vector2, max_dist: float = 2000.0) -> float:
 	var best := INF
-	for i in _buckets[_bucket(p.x)]:
+	var bk := _bucket(p.x)
+	for i in _buckets[bk]:
 		var s := solids[i]
 		if p.x >= s.position.x and p.x <= s.end.x and s.position.y >= p.y - 1.0:
 			if s.position.y < best and s.position.y - p.y <= max_dist:
@@ -291,6 +407,14 @@ func ground_below(p: Vector2, max_dist: float = 2000.0) -> float:
 				if iv[k] >= p.y - 1.0 and iv[k] < best and iv[k] - p.y <= max_dist:
 					best = iv[k]
 				k += 2
+	if not dyn.is_empty():
+		for si in _dyn_buckets[bk]:
+			if dyn_on[si] == 0:
+				continue
+			var d := dyn[si]
+			if p.x >= d.position.x and p.x <= d.end.x and d.position.y >= p.y - 1.0:
+				if d.position.y < best and d.position.y - p.y <= max_dist:
+					best = d.position.y
 	return best
 
 
@@ -307,11 +431,15 @@ func _col_overlaps(c: int, top: float, bot: float) -> bool:
 # --- Rays ---------------------------------------------------------------------
 
 ## Earliest hit of the segment a->b against the terrain, as a fraction 0..1,
-## or -1 when nothing is hit. The surface normal is left in last_normal.
+## or -1 when nothing is hit. Leaves the surface normal in last_normal and the
+## dynamic slot that was hit (or -1) in last_dyn.
 func segment_cast(a: Vector2, b: Vector2) -> float:
 	var best := -1.0
 	var best_rect := Rect2()
-	for bk in range(_bucket(minf(a.x, b.x)), _bucket(maxf(a.x, b.x)) + 1):
+	last_dyn = -1
+	var b0 := _bucket(minf(a.x, b.x))
+	var b1 := _bucket(maxf(a.x, b.x))
+	for bk in range(b0, b1 + 1):
 		for i in _buckets[bk]:
 			var t := segment_rect_t(a, b, solids[i])
 			if t >= 0.0 and (best < 0.0 or t < best):
@@ -324,6 +452,16 @@ func segment_cast(a: Vector2, b: Vector2) -> float:
 		if tc >= 0.0 and (best < 0.0 or tc < best):
 			best = tc
 			last_normal = _col_normal
+	if not dyn.is_empty():
+		for bk in range(b0, b1 + 1):
+			for si in _dyn_buckets[bk]:
+				if dyn_on[si] == 0:
+					continue
+				var td := segment_rect_t(a, b, dyn[si])
+				if td >= 0.0 and (best < 0.0 or td < best):
+					best = td
+					last_dyn = si
+					last_normal = rect_normal_at(dyn[si], a.lerp(b, td))
 	return best
 
 

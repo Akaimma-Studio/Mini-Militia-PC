@@ -36,6 +36,16 @@ var hurt_wait: float = 0.0
 var respawn_left: float = 0.0
 var protect_left: float = 0.0
 var last_hit_by: int = 0
+var last_hit_tick: int = 0
+
+# Map objects: short waits so a pad, ring or door does not fire twice in a row
+var pad_wait: float = 0.0
+var ring_wait: float = 0.0
+var tele_wait: float = 0.0
+## Door just arrived through (teleporter index * 2 + side), or -1. No door
+## works again until the player has stepped out of this one.
+var tele_door: int = -1
+var hazard_wait: float = 0.0
 
 # Weapon in hand (mirrors the active inventory slot)
 var weapon_id: StringName = &""
