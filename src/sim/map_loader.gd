@@ -79,7 +79,11 @@ static func from_dict(data: Dictionary) -> World:
 			"respawn": float(k.get("respawn", 20.0)),
 		})
 	for k: Dictionary in data.get("props", []):
-		w.props.append({"kind": str(k.get("kind", "bush")), "pos": _on_ground(w, _vec(k.get("pos", [0, 0])), 0.0)})
+		var prop := k.duplicate()
+		var at := _vec(k.get("pos", [0, 0]))
+		prop["kind"] = str(k.get("kind", "bush"))
+		prop["pos"] = _on_ground(w, at, 0.0) if bool(k.get("ground", true)) else at
+		w.props.append(prop)
 	_load_objects(w, data)
 	return w
 

@@ -10,6 +10,6 @@ if not defined GODOT_EXE (
 )
 "%GODOT_EXE%" --headless --path "%~dp0." --import >nul 2>&1
 "%GODOT_EXE%" --headless --path "%~dp0." -s res://tests/run_tests.gd || exit /b 1
-"%GODOT_EXE%" --headless --path "%~dp0." -- --selftest --bots=0 --seed=3 --spawn=0 || exit /b 1
+"%GODOT_EXE%" --headless --path "%~dp0." -- --selftest --bots=0 --seed=3 --spawn=12 || exit /b 1
 echo.
 echo All checks passed.

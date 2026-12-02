@@ -54,6 +54,35 @@ func test_every_map_is_playable() -> void:
 			check(not w.box_blocked(body.grow(-0.01)), "%s: spawn %s is inside a solid" % [file, s])
 			var below := Rect2(body.position + Vector2(0.0, 2.0), body.size)
 			check(w.box_blocked(below), "%s: spawn %s is not standing on anything" % [file, s])
+		# Interactive objects must be placed where they can work.
+		var hw := t.body_half_w
+		for s in w.spawns:
+			var body := Rect2(s.x - hw, s.y - t.body_half_h * 2.0, hw * 2.0, t.body_half_h * 2.0)
+			for h in w.hazards:
+				check(not body.intersects(h["rect"]), "%s: spawn %s is inside a hazard" % [file, s])
+			for pad in w.pads:
+				check(not body.intersects(pad["rect"]), "%s: spawn %s is on a launch pad" % [file, s])
+			for tp in w.teleporters:
+				for at: Vector2 in [tp["a"], tp["b"]]:
+					check(not body.intersects(MapObjects.door_rect(at, tp["size"])), "%s: spawn %s is in a teleporter door" % [file, s])
+			for pl in w.platforms:
+				var sweep := Rect2(pl["from"], pl["size"]).merge(Rect2(pl["to"], pl["size"]))
+				check(not body.intersects(sweep), "%s: spawn %s is in the path of a platform" % [file, s])
+		for tp in w.teleporters:
+			for at: Vector2 in [tp["a"], tp["b"]]:
+				var arrive := Rect2(at.x - hw, at.y - t.body_half_h * 2.0, hw * 2.0, t.body_half_h * 2.0)
+				check(not w.box_blocked(arrive.grow(-0.01)), "%s: teleporter door at %s has no room to arrive in" % [file, at])
+		# A platform's whole path must be clear of the fixed terrain (dynamic solids switched off for the check).
+		var saved := w.dyn_on.duplicate()
+		for i in w.dyn_on.size():
+			w.dyn_on[i] = 0
+		for pl in w.platforms:
+			var sweep := Rect2(pl["from"], pl["size"]).merge(Rect2(pl["to"], pl["size"]))
+			check(not w.box_blocked(sweep.grow(-0.5)), "%s: the platform path %s runs through terrain" % [file, sweep])
+		for c in w.crates:
+			var r: Rect2 = c["rect"]
+			check(not w.box_blocked(Rect2(r.position.x + 2.0, r.position.y, r.size.x - 4.0, r.size.y - 12.0)), "%s: the crate at %s is buried in terrain" % [file, r.position])
+		w.dyn_on = saved
 		for pk in w.pickups:
 			var at: Vector2 = pk["pos"]
 			check(absf(w.ground_below(at) - at.y) < 1.0, "%s: pickup %s at %s is not on the ground" % [file, pk["kind"], at])

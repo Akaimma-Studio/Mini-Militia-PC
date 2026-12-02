@@ -152,6 +152,28 @@ forwards UDP to the host works: playit.gg, router port forwarding, a VPN mesh, o
   fast moves into short hops so thin rock cannot be skipped. The box rests on its uphill corner, so the
   character is drawn lowered onto the slope. Hit normals are recovered from neighbouring columns so sparks
   and grenade bounces leave a slope at the right angle. Measured with six bots: 0.23 ms per tick.
+- **The main map was rebuilt as a hill fortress (fourth round of feedback).** Ridgeback was judged empty,
+  plain and lifeless ("rectangles and stones everywhere", nothing to interact with). Three changes answer it.
+  *Shape:* maps can now cut `caves` out of rock, and every rock outline is rounded and roughened at load by
+  `TerrainShaper`, seeded from the map id so every machine builds the same terrain. *Toys:* pads, rings,
+  teleporters, hazards, barrels, crates and moving platforms, defined in the map file with their live state in
+  packed arrays on `GameSim`. *Look:* rock with a lit rim, soil, strata and embedded stones; caves drawn as
+  dark hollows with dirt floors, stalactites, timber frames and lanterns; bushes, stumps and boulders grown
+  along walkable edges; a foreground layer of grass in front of the characters; animated lava, flags, pads,
+  rings and doors.
+- **Dynamic solids.** Crates and platforms live in a small slot table on `World`, indexed once over
+  everywhere they can ever be, and consulted after the static terrain by every query. Static worlds take the
+  identical code path as before.
+- **Platforms never push or crush.** A platform's place on its track is an integer `phase` in ticks (not the
+  simulation tick, which keeps counting while a finished round is frozen). Each tick it finds its riders,
+  commits its new position, and carries them; if a rider would be carried into something, or anyone else is
+  in the way, the move is undone and it waits. A crate likewise will not reappear around a player. This
+  cannot leave anyone inside terrain, which a crush rule could (spawn protection blocks the damage).
+- **Barrels chain through a fuse.** A destroyed barrel burns for a moment and remembers who lit it, then
+  explodes through the ordinary blast code. That staggers a row of barrels over several ticks and passes the
+  kill credit down the chain without recursion. Barrels stop shots but not movement.
+- **Hazard kills are credited.** Damage records who dealt it and when; falling into lava within a few seconds
+  of being hit gives the kill to that player, otherwise it counts against nobody.
 - **Sound is synthesized.** Every sound is a short recipe of noise bursts and sine sweeps rendered at startup,
   so there are no audio assets to license. Since an automated build cannot listen, tests check level,
   clipping, length and the jet loop seam instead; automated runs are muted so they never play at the user.

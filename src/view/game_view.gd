@@ -22,6 +22,7 @@ var kill_marker: float = 0.0
 var hurt_flash: float = 0.0
 
 var _backdrops: Array[BackdropLayer] = []
+var _object_views: Array[ObjectView] = []
 var _players_root: Node2D
 var _exhaust_debt: Dictionary = {}
 var _trail_debt: float = 0.0
@@ -52,6 +53,11 @@ func setup(p_sim: GameSim, p_local_id: int) -> void:
 	pickups.sim = sim
 	add_child(pickups)
 
+	var objects := ObjectView.new()
+	objects.setup(sim)
+	add_child(objects)
+	_object_views.append(objects)
+
 	var shadows := ShadowView.new()
 	shadows.world = sim.world
 	shadows.tuning = sim.tuning
@@ -64,6 +70,12 @@ func setup(p_sim: GameSim, p_local_id: int) -> void:
 	var additive := CanvasItemMaterial.new()
 	additive.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
 
+	# Grass and bushes that stand in front of the characters.
+	var front := MapView.new()
+	front.world = sim.world
+	front.foreground = true
+	add_child(front)
+
 	var bodies := ProjectileView.new()
 	bodies.sim = sim
 	bodies.solid = true
@@ -72,6 +84,13 @@ func setup(p_sim: GameSim, p_local_id: int) -> void:
 	tracers.sim = sim
 	tracers.material = additive
 	add_child(tracers)
+
+	var lights := ObjectView.new()
+	lights.glow_pass = true
+	lights.material = additive
+	lights.setup(sim)
+	add_child(lights)
+	_object_views.append(lights)
 
 	fx = Effects.new()
 	add_child(fx)
@@ -116,6 +135,8 @@ func on_tick() -> void:
 	_sync_players()
 	for id: int in player_views:
 		player_views[id].on_tick()
+	for ov in _object_views:
+		ov.on_tick()
 	for e in sim.events:
 		_handle_event(e)
 
@@ -236,6 +257,27 @@ func _handle_event(e: Dictionary) -> void:
 		&"pickup_ready":
 			var at: Vector2 = e["pos"]
 			glow.spawn(Effects.RING, at + Vector2(0.0, -28.0), Vector2.ZERO, 0.45, 46.0, 10.0, Color(1, 1, 1, 0.0), Color(1, 1, 1, 0.7))
+		&"pad":
+			_on_pad(e)
+		&"ring":
+			_on_ring(e)
+		&"teleport":
+			_on_teleport(e)
+		&"barrel_lit":
+			var lit_at: Vector2 = e["pos"]
+			for i in 10:
+				glow.spawn(Effects.STREAK, lit_at + Vector2(0.0, -18.0), Vector2(randf_range(-160.0, 160.0), randf_range(-420.0, -120.0)),
+						randf_range(0.1, 0.25), 2.5, 0.5, Color(1.0, 0.9, 0.5, 1.0), Color(1.0, 0.4, 0.1, 0.0), 500.0)
+		&"object_destroyed":
+			if e["kind"] == &"crate":
+				_on_crate_broken(e["pos"])
+		&"object_respawned":
+			var back_at: Vector2 = e["pos"]
+			glow.spawn(Effects.RING, back_at + Vector2(0.0, -20.0), Vector2.ZERO, 0.4, 50.0, 8.0, Color(1, 1, 1, 0.0), Color(1, 1, 1, 0.6))
+		&"platform_stop":
+			var stop_at: Vector2 = e["pos"]
+			_dust(stop_at + Vector2(-40.0, 12.0), 2, 50.0)
+			_dust(stop_at + Vector2(40.0, 12.0), 2, 50.0)
 		&"bounce":
 			_dust(e["pos"], 2, 40.0)
 		&"jumped":
@@ -423,6 +465,59 @@ func _on_pickup(e: Dictionary) -> void:
 			var def := sim.weapons.get_def(e["item"])
 			label = def.display_name if def != null else ""
 	fx.spawn_text(at + Vector2(0.0, -24.0), label, col.lightened(0.35), 24.0)
+
+
+func _on_pad(e: Dictionary) -> void:
+	var at: Vector2 = e["pos"] + Vector2(0.0, 28.0)
+	var pad: Dictionary = sim.world.pads[e["index"]]
+	var dir: Vector2 = (pad["vel"] as Vector2).normalized()
+	glow.spawn(Effects.RING, at, Vector2.ZERO, 0.3, 14.0, 80.0, Color(0.3, 0.9, 1.0, 0.9), Color(0.3, 0.9, 1.0, 0.0))
+	for i in 14:
+		var v := dir.rotated(randf_range(-0.35, 0.35)) * randf_range(300.0, 900.0)
+		glow.spawn(Effects.STREAK, at + Vector2(randf_range(-24.0, 24.0), 0.0), v, randf_range(0.15, 0.35), 3.0, 0.5,
+				Color(0.5, 0.95, 1.0, 0.9), Color(0.2, 0.6, 1.0, 0.0))
+	_dust(at, 6, 120.0)
+	if e["id"] == local_id:
+		camera.add_shake(5.0)
+
+
+func _on_ring(e: Dictionary) -> void:
+	var at: Vector2 = e["pos"]
+	var dir: Vector2 = e["dir"]
+	glow.spawn(Effects.RING, at, Vector2.ZERO, 0.35, 40.0, 110.0, Color(1.0, 0.85, 0.3, 0.9), Color(1.0, 0.85, 0.3, 0.0))
+	for i in 12:
+		var v := -dir.rotated(randf_range(-0.6, 0.6)) * randf_range(120.0, 420.0)
+		glow.spawn(Effects.STREAK, at + Vector2.from_angle(randf() * TAU) * 40.0, v, randf_range(0.2, 0.4), 3.0, 0.5,
+				Color(1.0, 0.9, 0.5, 0.9), Color(1.0, 0.7, 0.2, 0.0))
+	if e["id"] == local_id:
+		camera.add_shake(3.0)
+
+
+func _on_teleport(e: Dictionary) -> void:
+	var col := ObjectView.DOOR_COLORS[int(e["index"]) % ObjectView.DOOR_COLORS.size()]
+	for at: Vector2 in [e["from"], e["to"]]:
+		glow.spawn(Effects.RING, at, Vector2.ZERO, 0.4, 70.0, 10.0, Color(col, 0.0), Color(col, 0.9))
+		for i in 12:
+			var a := randf() * TAU
+			glow.spawn(Effects.STREAK, at + Vector2.from_angle(a) * 50.0, Vector2.from_angle(a + 1.6) * 260.0, 0.35, 3.0, 0.5,
+					Color(col, 0.9), Color(col, 0.0))
+	var pv: PlayerView = player_views.get(e["id"])
+	if pv != null:
+		pv.snap()
+	if e["id"] == local_id:
+		camera.jump_to(e["to"])
+
+
+func _on_crate_broken(at: Vector2) -> void:
+	for i in 16:
+		var v := Vector2.from_angle(randf() * TAU) * randf_range(120.0, 460.0) + Vector2(0.0, -160.0)
+		var c := Color("b98852") if i % 2 == 0 else Color("dcb078")
+		fx.spawn(Effects.STREAK, at + Vector2(randf_range(-18.0, 18.0), randf_range(-18.0, 18.0)), v,
+				randf_range(0.5, 1.0), 5.0, 2.0, c, Color(c, 0.0), 1500.0, 0.5)
+	for i in 6:
+		fx.spawn(Effects.DOT, at, Vector2.from_angle(randf() * TAU) * randf_range(20.0, 90.0), randf_range(0.4, 0.8),
+				8.0, 22.0, Color(0.9, 0.85, 0.75, 0.45), Color(0.9, 0.85, 0.75, 0.0), -30.0, 1.5)
+	camera.add_shake(4.0 * clampf(1.0 - at.distance_to(camera.view_centre()) / 1200.0, 0.0, 1.0))
 
 
 func _dust(feet: Vector2, n: int, speed: float) -> void:

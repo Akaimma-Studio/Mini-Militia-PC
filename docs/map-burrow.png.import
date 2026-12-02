@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://dw776kc8c5myb"
-path="res://.godot/imported/map-ridgeback.png-27d3cffe57d4c009afc6d40cb8dac2f9.ctex"
+uid="uid://xfyf8d2sb3eg"
+path="res://.godot/imported/map-burrow.png-484c4f1d6d38ea72f084ce54acab4c42.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://docs/map-ridgeback.png"
-dest_files=["res://.godot/imported/map-ridgeback.png-27d3cffe57d4c009afc6d40cb8dac2f9.ctex"]
+source_file="res://docs/map-burrow.png"
+dest_files=["res://.godot/imported/map-burrow.png-484c4f1d6d38ea72f084ce54acab4c42.ctex"]
 
 [params]
 

@@ -45,7 +45,7 @@ func _ready() -> void:
 	Controls.register_defaults()
 	var tuning := Tuning.load_file("res://data/tuning.json")
 	var weapons := WeaponDB.load_file("res://data/weapons.json")
-	var world := MapLoader.load_map(str(options.get("map", "ridgeback")))
+	var world := MapLoader.load_map(str(options.get("map", "burrow")))
 	if world == null:
 		push_error("Could not load the map; quitting.")
 		get_tree().quit(1)
@@ -87,13 +87,17 @@ func _ready() -> void:
 	if options.has("autopilot"):
 		_autopilot = BotBrain.new(local_id, 0.9)
 		view.aim_override_active = true
+	if options.has("tour"):
+		var tour := ToyTour.new()
+		tour.game = self
+		add_child(tour)
 	if options.has("selftest"):
 		var test := SelfTest.new()
 		test.game = self
 		add_child(test)
 	# Automated runs must never take the mouse away from whoever is at the PC,
 	# and must not play sound at them either (pass --sound to hear one anyway).
-	var automated := _autopilot != null or options.has("selftest") or options.has("no-grab") or options.has("shots")
+	var automated := _autopilot != null or options.has("selftest") or options.has("tour") or options.has("no-grab") or options.has("shots")
 	_grab_mouse = not automated
 	_auto_pause = not automated
 	AudioServer.set_bus_mute(0, automated and not options.has("sound"))

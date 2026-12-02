@@ -38,8 +38,8 @@ static func shape(points: PackedVector2Array, shape_seed: int, amplitude: float 
 	return out
 
 
-## One pass of corner cutting: every corner becomes two points a quarter of
-## the way along its edges.
+## One pass of corner cutting: every corner becomes two points a short way
+## along its edges (at most 46 px, so long edges keep their line).
 static func _round_corners(points: PackedVector2Array) -> PackedVector2Array:
 	var out := PackedVector2Array()
 	var n := points.size()
@@ -50,6 +50,7 @@ static func _round_corners(points: PackedVector2Array) -> PackedVector2Array:
 		if a.distance_to(b) < 60.0:
 			out.append(a)
 			continue
-		out.append(a.lerp(b, 0.18))
-		out.append(a.lerp(b, 0.82))
+		var cut := minf(0.18, 46.0 / a.distance_to(b))
+		out.append(a.lerp(b, cut))
+		out.append(a.lerp(b, 1.0 - cut))
 	return out

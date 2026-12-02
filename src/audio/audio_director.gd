@@ -12,6 +12,7 @@ const LEVELS := {
 	"headshot": -8.0, "hurt": -6.0, "death": -8.0, "pickup": -10.0, "switch": -14.0,
 	"melee": -10.0, "melee_hit": -5.0, "bounce": -14.0, "throw": -12.0, "spawn": -14.0,
 	"streak": -7.0, "win": -6.0, "jet": -17.0,
+	"pad": -6.0, "ring": -8.0, "teleport": -7.0, "crate_break": -5.0, "barrel_hiss": -8.0, "lift_stop": -14.0,
 }
 const WORLD_VOICES := 20
 const FLAT_VOICES := 5
@@ -149,6 +150,20 @@ func _handle(e: Dictionary) -> void:
 				play_flat("streak")
 		&"match_over":
 			play_flat("win")
+		&"pad":
+			play_at("pad", e["pos"], 0.05)
+		&"ring":
+			play_at("ring", e["pos"], 0.08)
+		&"teleport":
+			play_at("teleport", e["from"], 0.04)
+			play_at("teleport", e["to"], 0.04)
+		&"barrel_lit":
+			play_at("barrel_hiss", e["pos"], 0.1)
+		&"object_destroyed":
+			if e["kind"] == &"crate":
+				play_at("crate_break", e["pos"], 0.1)
+		&"platform_stop":
+			play_at("lift_stop", e["pos"], 0.1)
 
 
 func _process(_delta: float) -> void:

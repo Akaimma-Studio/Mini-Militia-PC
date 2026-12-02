@@ -3,9 +3,9 @@
 A 2.5D jetpack arena shooter for Windows PC, built for keyboard and mouse. Side-view combat, fuel-limited
 flight, small vertical arenas, weapons to fight over. Original code, art, sound and maps; built with Godot 4.
 
-![A practice round on Ridgeback](docs/screenshot.png)
+![Riding the lift to the top of Burrow Hill](docs/screenshot.png)
 
-**Status: Milestone 2 of 5.** You play rounds against practice bots on two maps with six guns, grenades, melee,
+**Status: Milestone 2 of 5.** You play rounds against practice bots on three maps with six guns, grenades, melee,
 pickups, headshots and sound. Online multiplayer, menus and more maps are not built yet; see
 [the roadmap](#roadmap) and [docs/DESIGN.md](docs/DESIGN.md).
 
@@ -29,7 +29,7 @@ Double-click `play.bat`, or from this folder:
 .\play.bat
 ```
 
-The game opens fullscreen on the Ridgeback map in a round against three bots; first to 15 kills wins, then a
+The game opens fullscreen on the Burrow Hill map in a round against three bots; first to 15 kills wins, then a
 new round starts.
 Options go after the script name:
 
@@ -42,7 +42,7 @@ Options go after the script name:
 | `--bots=N` | Number of practice bots, 0 to 7 | 3 |
 | `--skill=X` | Bot skill from 0 (easy) to 1 (hard) | 0.45 |
 | `--kills=N` | Kills to win a round; 0 plays forever | 15 |
-| `--map=ID` | `ridgeback` (slopes, a tunnel, two forts) or `pinecrest` (flat walkways) | ridgeback |
+| `--map=ID` | `burrow` (the hill fortress), `ridgeback` or `pinecrest` | burrow |
 | `--name=TEXT` | Your name on the scoreboard | You |
 | `--volume=X` | Master volume from 0 to 1 | 0.5 |
 | `--zoom=X` | Camera zoom; smaller shows more of the map | 0.85 |
@@ -78,13 +78,29 @@ screen is part of Milestone 5.
 
 ## Maps
 
-![The whole of Ridgeback](docs/map-ridgeback.png)
+![The whole of Burrow Hill](docs/map-burrow.png)
 
-- **Ridgeback** is the main map: rolling ground with a plateau and a log fort at each end, a ridge in the
-  middle that you can go over or through (a tunnel runs under it, with a shaft dropping in from the top),
-  floating rocks with sloped tops, and timber walkways between them. It is mirrored left to right. The forts
-  are scenery and cover for now; they become team bases when team mode arrives.
-- **Pinecrest** is the earlier map of flat walkways and rock blocks.
+**Burrow Hill** is the main map: one big hill you fight over, around and through.
+
+- A tunnel runs the whole way through its base, opening into a bunker room in the middle.
+- A lift in the central shaft joins the bunker, a cave room on each side, and the summit.
+- A two-storey log tower stands on the summit, with the sniper rifle on its roof.
+- A lava pit lies at each foot of the hill, with a ferry platform across it and a small fort beyond.
+
+Things on the map that do something:
+
+| Thing | What it does |
+| --- | --- |
+| Launch pad (glowing cyan plate) | Throws you across the map. One at each foot of the hill, one on each fort roof |
+| Boost ring (gold ring in the air) | Fly through it for a burst of speed along the way you are going |
+| Teleporter (framed doorway) | Steps you through to its twin: each fort is linked to the far-side cave room |
+| Lift and ferries | Ride them. They wait rather than crush if someone is in the way |
+| Red barrel | Explodes when shot or blasted, and sets off the next one. The kill is yours |
+| Crate | Cover until it is shot apart; it comes back after a while |
+| Lava | Kills. Knock someone in within a few seconds of hitting them and the kill is yours |
+
+**Ridgeback** (floating rocks and a tunnelled ridge) and **Pinecrest** (flat walkways) are still there:
+`.\play.bat --map=ridgeback`.
 
 Slopes can be walked up to 45 degrees; anything steeper needs the jetpack. Low kerbs are stepped over.
 
@@ -136,8 +152,9 @@ tweaks. Each one is a short recipe that is easy to change, and loudness per soun
 
 Runs without opening a window and exits non-zero on failure. Two parts:
 
-- **Simulation tests** (`tests/`, 88 checks): movement, jumping, jetpack and fuel; walking up and down
-  slopes, kerbs, steep faces and thin rock; fire rate, magazines and
+- **Simulation tests** (`tests/`, 108 checks): movement, jumping, jetpack and fuel; walking up and down
+  slopes, kerbs, steep faces and thin rock; caves; launch pads, rings, teleporters, hazards, barrels, crates
+  and moving platforms; fire rate, magazines and
   reloads; head and body hits, range falloff, crouching; every weapon class, switching, reserve ammo;
   rockets, grenades, blast falloff and walls; melee; armor and each pickup; round end and restart; the data
   files; the synthesized sounds; a check that every drawn rock edge matches its collision; and bot matches on
@@ -154,16 +171,19 @@ What the tests cannot tell you is whether the game *feels* good, or how it sound
 | --- | --- |
 | [data/tuning.json](data/tuning.json) | Movement, jetpack, health, crouch, damage rules, loadout, pickups, rounds |
 | [data/weapons.json](data/weapons.json) | One entry per weapon: damage, range, fire rate, spread, magazine, blast |
-| [data/maps/](data/maps) | One file per map: bounds, rock shapes, rectangles, scenery, spawns, pickups |
+| [data/maps/](data/maps) | One file per map: rock, caves, rectangles, interactive objects, scenery, spawns, pickups |
 
 Edit, save, restart. `test.bat` checks the files for unknown keys, that every spawn and pickup stands on
 solid ground, and that every rock shape can be drawn and matches its collision.
 
 A map is made of `polys` (free-form solid rock, as lists of corner points; any edge you could walk on grows
-grass), `solids` (exact rectangles: up to 44 pixels tall they are timber walkways, taller ones are rock, and
-the style `"fort"` makes log walls), and `backs` (darker scenery behind, such as a cave interior). Spawn and
-pickup heights are only hints: they are dropped onto the ground when the map loads. To add a map, copy
-`ridgeback.json`, change it, and start it with `--map=yourfile`.
+grass), `caves` (hollows cut out of the rock), `solids` (exact rectangles: up to 44 pixels tall they are
+timber walkways, taller ones are rock, and the style `"fort"` makes log walls), and lists of interactive
+objects: `pads`, `rings`, `teleporters`, `hazards`, `barrels`, `crates` and `platforms`. Rock outlines are
+rounded and roughened when the map loads, so you draw simple shapes and get natural ones. Heights of things
+that stand on the ground are only hints: they are dropped onto the terrain. The full format is described at
+the top of [src/sim/map_loader.gd](src/sim/map_loader.gd). Burrow Hill is generated by
+[tools/make_burrow.py](tools/make_burrow.py), which is the easiest place to start a new map from.
 
 ## Hosting and multiplayer
 
@@ -205,6 +225,7 @@ Used by the tests and for taking screenshots. They never grab the mouse and are 
 | `--selftest` | Run the input self-test and exit |
 | `--no-grab` | Leave the mouse cursor free |
 | `--spawn=N` | Start at spawn point N instead of the usual choice |
+| `--tour` | Visit every kind of interactive object in turn, report what happened, and exit |
 | `--sound` | Keep sound on during an automated run |
 | `--shots=DIR --shot-every=N` | Save a PNG every N ticks into DIR |
 | `--quit-after=N` | Exit after N ticks (60 per second) |
