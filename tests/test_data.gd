@@ -52,8 +52,8 @@ func test_every_map_is_playable() -> void:
 			var body := Rect2(s.x - t.body_half_w, s.y - t.body_half_h * 2.0, t.body_half_w * 2.0, t.body_half_h * 2.0)
 			check(w.bounds.encloses(body), "%s: spawn %s is outside the map" % [file, s])
 			check(not w.box_blocked(body.grow(-0.01)), "%s: spawn %s is inside a solid" % [file, s])
-			var ground := w.ground_below(s)
-			check(absf(ground - s.y) < 1.0, "%s: spawn %s is not standing on anything (ground at %s)" % [file, s, ground])
+			var below := Rect2(body.position + Vector2(0.0, 2.0), body.size)
+			check(w.box_blocked(below), "%s: spawn %s is not standing on anything" % [file, s])
 		for pk in w.pickups:
 			var at: Vector2 = pk["pos"]
 			check(absf(w.ground_below(at) - at.y) < 1.0, "%s: pickup %s at %s is not on the ground" % [file, pk["kind"], at])

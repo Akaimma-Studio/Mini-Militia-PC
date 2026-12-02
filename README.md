@@ -3,9 +3,9 @@
 A 2.5D jetpack arena shooter for Windows PC, built for keyboard and mouse. Side-view combat, fuel-limited
 flight, small vertical arenas, weapons to fight over. Original code, art, sound and maps; built with Godot 4.
 
-![A practice round on Pinecrest](docs/screenshot.png)
+![A practice round on Ridgeback](docs/screenshot.png)
 
-**Status: Milestone 2 of 5.** You play rounds against practice bots on one map with six guns, grenades, melee,
+**Status: Milestone 2 of 5.** You play rounds against practice bots on two maps with six guns, grenades, melee,
 pickups, headshots and sound. Online multiplayer, menus and more maps are not built yet; see
 [the roadmap](#roadmap) and [docs/DESIGN.md](docs/DESIGN.md).
 
@@ -29,7 +29,8 @@ Double-click `play.bat`, or from this folder:
 .\play.bat
 ```
 
-The game opens fullscreen in a round against three bots; first to 15 kills wins, then a new round starts.
+The game opens fullscreen on the Ridgeback map in a round against three bots; first to 15 kills wins, then a
+new round starts.
 Options go after the script name:
 
 ```powershell
@@ -41,7 +42,7 @@ Options go after the script name:
 | `--bots=N` | Number of practice bots, 0 to 7 | 3 |
 | `--skill=X` | Bot skill from 0 (easy) to 1 (hard) | 0.45 |
 | `--kills=N` | Kills to win a round; 0 plays forever | 15 |
-| `--map=ID` | Map file name in `data/maps` without `.json` | pinecrest |
+| `--map=ID` | `ridgeback` (slopes, a tunnel, two forts) or `pinecrest` (flat walkways) | ridgeback |
 | `--name=TEXT` | Your name on the scoreboard | You |
 | `--volume=X` | Master volume from 0 to 1 | 0.5 |
 | `--zoom=X` | Camera zoom; smaller shows more of the map | 0.85 |
@@ -74,6 +75,18 @@ Weapons, health and everything else on the map are picked up by walking over the
 
 Bindings are defined in one table, [src/input/controls.gd](src/input/controls.gd). An in-game remapping
 screen is part of Milestone 5.
+
+## Maps
+
+![The whole of Ridgeback](docs/map-ridgeback.png)
+
+- **Ridgeback** is the main map: rolling ground with a plateau and a log fort at each end, a ridge in the
+  middle that you can go over or through (a tunnel runs under it, with a shaft dropping in from the top),
+  floating rocks with sloped tops, and timber walkways between them. It is mirrored left to right. The forts
+  are scenery and cover for now; they become team bases when team mode arrives.
+- **Pinecrest** is the earlier map of flat walkways and rock blocks.
+
+Slopes can be walked up to 45 degrees; anything steeper needs the jetpack. Low kerbs are stepped over.
 
 ## How combat works
 
@@ -123,10 +136,12 @@ tweaks. Each one is a short recipe that is easy to change, and loudness per soun
 
 Runs without opening a window and exits non-zero on failure. Two parts:
 
-- **Simulation tests** (`tests/`, 76 checks): movement, jumping, jetpack and fuel; fire rate, magazines and
+- **Simulation tests** (`tests/`, 88 checks): movement, jumping, jetpack and fuel; walking up and down
+  slopes, kerbs, steep faces and thin rock; fire rate, magazines and
   reloads; head and body hits, range falloff, crouching; every weapon class, switching, reserve ammo;
   rockets, grenades, blast falloff and walls; melee; armor and each pickup; round end and restart; the data
-  files; the synthesized sounds; and a 90-second four-bot match that must stay inside the map.
+  files; the synthesized sounds; a check that every drawn rock edge matches its collision; and bot matches on
+  every map in which nobody may end up inside the terrain.
 - **Input self-test** (`--selftest`, 24 checks): feeds synthetic key, mouse-button and mouse-wheel events
   through the engine's normal input path and checks that the player really moves, crouches, flies, shoots,
   reloads, switches weapon, throws, swings and pauses.
@@ -139,11 +154,16 @@ What the tests cannot tell you is whether the game *feels* good, or how it sound
 | --- | --- |
 | [data/tuning.json](data/tuning.json) | Movement, jetpack, health, crouch, damage rules, loadout, pickups, rounds |
 | [data/weapons.json](data/weapons.json) | One entry per weapon: damage, range, fire rate, spread, magazine, blast |
-| [data/maps/](data/maps) | One file per map: bounds, solid rectangles, spawn points, pickups |
+| [data/maps/](data/maps) | One file per map: bounds, rock shapes, rectangles, scenery, spawns, pickups |
 
-Edit, save, restart. `test.bat` checks the files for unknown keys and checks that every spawn and pickup
-stands on solid ground. To add a map, copy `pinecrest.json`, change it, and start it with `--map=yourfile`.
-Blocks up to 44 pixels tall are drawn as timber walkways, taller ones as rock with grass on top.
+Edit, save, restart. `test.bat` checks the files for unknown keys, that every spawn and pickup stands on
+solid ground, and that every rock shape can be drawn and matches its collision.
+
+A map is made of `polys` (free-form solid rock, as lists of corner points; any edge you could walk on grows
+grass), `solids` (exact rectangles: up to 44 pixels tall they are timber walkways, taller ones are rock, and
+the style `"fort"` makes log walls), and `backs` (darker scenery behind, such as a cave interior). Spawn and
+pickup heights are only hints: they are dropped onto the ground when the map loads. To add a map, copy
+`ridgeback.json`, change it, and start it with `--map=yourfile`.
 
 ## Hosting and multiplayer
 
@@ -184,6 +204,7 @@ Used by the tests and for taking screenshots. They never grab the mouse and are 
 | `--autopilot` | A bot plays for you |
 | `--selftest` | Run the input self-test and exit |
 | `--no-grab` | Leave the mouse cursor free |
+| `--spawn=N` | Start at spawn point N instead of the usual choice |
 | `--sound` | Keep sound on during an automated run |
 | `--shots=DIR --shot-every=N` | Save a PNG every N ticks into DIR |
 | `--quit-after=N` | Exit after N ticks (60 per second) |
@@ -199,4 +220,4 @@ Example, from Git Bash: `tools/godot.sh -w --resolution 1280x720 -- --autopilot 
 | 2. Complete combat | Weapons, switching, ammo, grenades, explosions, melee, pickups, armor, rounds; sound brought forward | Done, awaiting a playtest |
 | 3. Multiplayer | Hosting, lobby, joining, prediction and reconciliation, server-authoritative combat | Next |
 | 4. Internet play | UDP tunnel support, join codes, diagnostics, latency handling | Planned |
-| 5. Polish | Three maps, team mode, menus, key remapping, settings, .exe build | Planned |
+| 5. Polish | A third map, team mode, menus, key remapping, settings, .exe build | Planned |

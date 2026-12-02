@@ -21,6 +21,9 @@ var _last_x: float = 0.0
 var _climbing: bool = false
 var _hop_timer: float = 0.0
 var _slot_timer: float = 0.0
+var _los_timer: int = 0
+var _los_target: int = -1
+var _los: bool = false
 var _want_slot: int = 0
 
 
@@ -43,7 +46,12 @@ func think(sim: GameSim, me: PlayerState) -> InputFrame:
 	var eye := me.shoulder()
 	var to := target.pos - eye
 	var dist := to.length()
-	var has_los := sim.world.line_clear(eye, target.pos)
+	_los_timer -= 1
+	if _los_timer <= 0 or target.id != _los_target:
+		_los_timer = 4
+		_los_target = target.id
+		_los = sim.world.line_clear(eye, target.pos)
+	var has_los := _los
 
 	# --- Horizontal: close in, back off, or strafe at a comfortable range ---
 	_strafe_timer -= dt

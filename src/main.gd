@@ -1,6 +1,6 @@
 extends Node
 ## Entry point. Reads command-line options and starts a session.
-## Options go after a bare "--":  godot --path . -- --bots=3 --map=pinecrest
+## Options go after a bare "--":  godot --path . -- --bots=3 --map=ridgeback
 
 
 func _ready() -> void:

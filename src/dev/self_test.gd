@@ -49,6 +49,17 @@ func _ticks(n: int) -> void:
 		await get_tree().physics_frame
 
 
+## Waits until the player has been standing still on the ground for a moment.
+## A run can end on a slope or a ledge, so "landed once" is not enough.
+func _settle(me: PlayerState) -> void:
+	var calm := 0
+	var waited := 0
+	while calm < 12 and waited < 600:
+		await _ticks(1)
+		waited += 1
+		calm = calm + 1 if (me.on_ground and me.vel.length() < 1.0) else 0
+
+
 func _check(cond: bool, what: String) -> void:
 	_checks += 1
 	if cond:
@@ -69,23 +80,16 @@ func _run() -> void:
 	await _ticks(30)
 	_check(me.vel.x > 300.0, "D runs right (vel.x=%.0f)" % me.vel.x)
 	_key(KEY_D, false)
-	# The run may have carried the player off a ledge; judge the stop once grounded.
+	# The run may have carried the player off a ledge; judge the stop once settled.
+	await _settle(me)
 	var waited := 0
-	while not me.on_ground and waited < 240:
-		await _ticks(1)
-		waited += 1
-	await _ticks(20)
 	_check(me.on_ground and absf(me.vel.x) < 1.0, "releasing D stops (vel.x=%.1f, grounded=%s)" % [me.vel.x, me.on_ground])
 
 	_key(KEY_A, true)
 	await _ticks(30)
 	_check(me.vel.x < -300.0, "A runs left (vel.x=%.0f)" % me.vel.x)
 	_key(KEY_A, false)
-	waited = 0
-	while not me.on_ground and waited < 240:
-		await _ticks(1)
-		waited += 1
-	await _ticks(30)
+	await _settle(me)
 
 	_key(KEY_S, true)
 	await _ticks(6)
@@ -99,7 +103,7 @@ func _run() -> void:
 	await _ticks(12)
 	_check(me.pos.y < y0 - 50.0, "Space jumps (rose %.0f px)" % (y0 - me.pos.y))
 	_key(KEY_SPACE, false)
-	await _ticks(70)
+	await _settle(me)
 	_check(me.on_ground, "lands after the jump")
 
 	y0 = me.pos.y

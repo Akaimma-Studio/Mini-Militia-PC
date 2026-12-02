@@ -25,6 +25,7 @@ const PALETTE: Array[Color] = [
 var state: PlayerState
 var tuning: Tuning
 var weapons: WeaponDB
+var world: World
 var is_local: bool = false
 
 ## Simulation positions of the last two ticks; drawing interpolates between them.
@@ -43,6 +44,9 @@ var kick: float = 0.0
 ## 1 right after a melee swing, fading to 0.
 var swing: float = 0.0
 var _crouch: float = 0.0
+## How far the drawing is lowered so the feet meet a slope. The collision box
+## rests on its uphill corner, which leaves the middle of the body in the air.
+var _sink: float = 0.0
 var _run_phase: float = 0.0
 var _time: float = 0.0
 var _font: Font
@@ -87,8 +91,15 @@ func nozzle_pos() -> Vector2:
 func _process(delta: float) -> void:
 	_time += delta
 	render_pos = prev_pos.lerp(cur_pos, Engine.get_physics_interpolation_fraction())
-	position = render_pos
 	visible = state.alive
+	var want_sink := 0.0
+	if state.alive and state.on_ground and world != null:
+		var feet := render_pos + Vector2(0.0, tuning.body_half_h)
+		var g := world.ground_below(feet, 24.0)
+		if g != INF:
+			want_sink = clampf(g - feet.y, 0.0, 18.0)
+	_sink = lerpf(_sink, want_sink, 1.0 - exp(-delta * 22.0))
+	position = render_pos + Vector2(0.0, _sink)
 	if not state.alive:
 		return
 	if use_live_aim:

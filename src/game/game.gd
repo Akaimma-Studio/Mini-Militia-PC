@@ -9,7 +9,7 @@ extends Node
 
 const BOT_NAMES: Array[String] = ["Rivet", "Gasket", "Sprocket", "Dynamo", "Piston", "Ratchet", "Flange"]
 
-## Command-line options (see README): bots, skill, map, kills, seed, name, volume, zoom,
+## Command-line options (see README): bots, skill, map, kills, seed, name, volume, zoom, spawn,
 ## and for automated runs: autopilot, selftest, no-grab, sound, shots, shot-every,
 ## quit-after, perf.
 var options: Dictionary = {}
@@ -45,7 +45,7 @@ func _ready() -> void:
 	Controls.register_defaults()
 	var tuning := Tuning.load_file("res://data/tuning.json")
 	var weapons := WeaponDB.load_file("res://data/weapons.json")
-	var world := MapLoader.load_map(str(options.get("map", "pinecrest")))
+	var world := MapLoader.load_map(str(options.get("map", "ridgeback")))
 	if world == null:
 		push_error("Could not load the map; quitting.")
 		get_tree().quit(1)
@@ -56,7 +56,11 @@ func _ready() -> void:
 	sim = GameSim.new(tuning, weapons, world, match_seed)
 	if options.has("kills"):
 		sim.kill_limit = maxi(0, int(options["kills"]))
-	sim.add_player(local_id, str(options.get("name", "You")))
+	var me := sim.add_player(local_id, str(options.get("name", "You")))
+	if options.has("spawn"):
+		# A fixed starting point, for automated runs that need a known place.
+		var index := clampi(int(options["spawn"]), 0, world.spawns.size() - 1)
+		me.pos = world.spawns[index] - Vector2(0.0, tuning.body_half_h)
 	var bot_count := clampi(int(options.get("bots", 3)), 0, BOT_NAMES.size())
 	for i in bot_count:
 		var id := local_id + 1 + i

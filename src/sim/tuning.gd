@@ -8,6 +8,11 @@ var tick_rate: int = 60
 # Body (collision and hit box, centred on the player position)
 var body_half_w: float = 15.0
 var body_half_h: float = 30.0
+## Rises up to this high are walked over, which is what makes slopes and small
+## ledges walkable. Feet also follow the ground down by this much per tick.
+var step_height: float = 14.0
+## Steepest slope that can be walked up, as rise over run (1 is 45 degrees).
+var max_walk_slope: float = 1.0
 
 # Ground and air movement
 var run_speed: float = 400.0

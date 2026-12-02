@@ -44,9 +44,11 @@ later milestones want pre-rendered props or normal maps for lighting, Blender ca
 - **`src/sim`** is the game. Fixed 60 Hz step, no nodes, no `Input`, no rendering. State lives in plain
   objects (`PlayerState`, `Projectile`). Each step takes one `InputFrame` per player and appends to an
   `events` list (shot, impact, damaged, died, spawned, jumped, landed, reload).
-- **Collision** is hand-written axis-aligned boxes against the map's solid rectangles, with swept tests for
+- **Collision** is hand-written: an axis-aligned body box against the terrain, with swept tests for
   projectiles. It is simple on purpose: a client has to be able to re-run several ticks of movement in one
-  frame during reconciliation, which engine physics bodies do not do cleanly.
+  frame during reconciliation, which engine physics bodies do not do cleanly. Terrain is exact rectangles
+  plus free-form rock shapes that are sliced into 4-pixel columns of solid spans; both are indexed by x, and
+  nothing outside `World` walks the lists.
 - **`src/view` and `src/ui`** only read. Rendering interpolates between the last two ticks, so motion stays
   smooth at any frame rate, and the local player's weapon follows the mouse every frame.
 - **Data** drives behaviour: `tuning.json`, `weapons.json`, `maps/*.json`. Weapons are entries in a table;
@@ -140,6 +142,16 @@ forwards UDP to the host works: playit.gg, router port forwarding, a VPN mesh, o
   to 0.85, leans less toward the cursor and shakes less. The pause screen lists every control.
   One consequence: every default jump key also thrusts, so the tap-versus-hold jump height from the brief
   only shows as hop versus flight. The variable-height jump is still in the rules for a jump-only binding.
+- **Irregular terrain (added after the third round of feedback).** Flat rectangular platforms were a large
+  part of why the game played poorly. The user supplied a map from another game as a reference; it was used
+  for the kind of features wanted (slopes, a tunnel, a base at each end, floating rocks), not traced. The
+  layout, mirrored where the reference is not, and the rock and turf treatment are this project's own.
+  How it works: a rock shape is a polygon, cut at load into columns of solid spans. Movement stays a box:
+  it steps over rises up to `step_height`, refuses faces steeper than `max_walk_slope` by checking whether the
+  ground keeps rising beyond the step, follows the ground down so feet do not skip on a descent, and cuts
+  fast moves into short hops so thin rock cannot be skipped. The box rests on its uphill corner, so the
+  character is drawn lowered onto the slope. Hit normals are recovered from neighbouring columns so sparks
+  and grenade bounces leave a slope at the right angle. Measured with six bots: 0.23 ms per tick.
 - **Sound is synthesized.** Every sound is a short recipe of noise bursts and sine sweeps rendered at startup,
   so there are no audio assets to license. Since an automated build cannot listen, tests check level,
   clipping, length and the jet loop seam instead; automated runs are muted so they never play at the user.

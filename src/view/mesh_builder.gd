@@ -74,6 +74,27 @@ func glow(centre: Vector2, radius: float, inner: Color, outer: Color, segments: 
 		_indices.append(i + 1 + (s + 1) % segments)
 
 
+## A filled simple polygon, shaded from `top` to `bottom` over its height.
+## Returns false if the shape cannot be triangulated.
+func polygon(points: PackedVector2Array, top: Color, bottom: Color) -> bool:
+	var tris := Geometry2D.triangulate_polygon(points)
+	if tris.is_empty():
+		return false
+	var y0 := INF
+	var y1 := -INF
+	for p in points:
+		y0 = minf(y0, p.y)
+		y1 = maxf(y1, p.y)
+	var span := maxf(1.0, y1 - y0)
+	var base := _verts.size()
+	for p in points:
+		_verts.append(p)
+		_colors.append(top.lerp(bottom, (p.y - y0) / span))
+	for i in tris:
+		_indices.append(base + i)
+	return true
+
+
 func build() -> ArrayMesh:
 	var mesh := ArrayMesh.new()
 	if _indices.is_empty():

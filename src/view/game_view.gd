@@ -38,7 +38,7 @@ func setup(p_sim: GameSim, p_local_id: int) -> void:
 	sky_layer.add_child(SkyView.new())
 
 	# Backdrop layers sit on the horizon when the camera is at its lowest point.
-	var ground := b.end.y - 130.0
+	var ground := sim.world.horizon if sim.world.horizon > 0.0 else b.end.y - 130.0
 	_add_backdrop(BackdropLayer.Kind.RIDGE, 0.08, Color("a9c4e2"), Color("eef5fc"), ground - 150.0, 470.0, 11)
 	_add_backdrop(BackdropLayer.Kind.RIDGE, 0.18, Color("7ea6c9"), Color("cfe2f2"), ground - 60.0, 330.0, 23)
 	_add_backdrop(BackdropLayer.Kind.PINES, 0.36, Color("4f8f7c"), Color("b9e3b0"), ground + 20.0, 250.0, 37)
@@ -127,6 +127,7 @@ func _sync_players() -> void:
 			pv.state = sim.players[id]
 			pv.tuning = sim.tuning
 			pv.weapons = sim.weapons
+			pv.world = sim.world
 			pv.is_local = id == local_id
 			pv.snap()
 			_players_root.add_child(pv)

@@ -5,6 +5,8 @@
 
   "body_half_w": 15,
   "body_half_h": 30,
+  "step_height": 14,
+  "max_walk_slope": 1.0,
 
   "run_speed": 400,
   "ground_accel": 3800,
