@@ -169,9 +169,25 @@ was refused by their router, and they did not want to run a tunnel program). The
   Godot cannot set a hop limit, so `TtlPunch` asks Windows through PowerShell (about half a second);
   the address it is given comes from the other player's note and is checked to be a bare IPv4 address
   before it is put on a command line. The same test through the game's own helper gave the same result.
-- No relay. Connections that cannot be punched (symmetric NAT on either side) fail with a message that
-  says which side, and the lobby then offers UPnP and a tunnel address as manual ways in. A relay would
-  fix those cases and needs a server with bandwidth, which this project does not have.
+- **The relay (added when the quiet opening also failed between the two homes).** Four versions of
+  hole punching had been tried against two provider networks of which only one could be examined, and
+  each failed in the field. Rather than a fifth, the game got the one thing that works on any network:
+  a relay both sides connect out to. It is a Cloudflare Worker with one Durable Object per game
+  (`relay/src/index.js`), chosen because it needs no server to rent and no card: the user created a free
+  account and ran `wrangler deploy`. WebSockets with the Hibernation API, nothing stored, frames
+  forwarded untouched with a three-byte header on the host's side. `RelayLink` is the game's side and
+  reports events in the same shape as `EnetLink`, so `NetServer` and `NetClient` did not change at all:
+  the transport-agnostic design paid for itself here. A host holds a relay connection beside its own
+  port and peers that arrive through it are numbered from 100000 up; a joiner makes two direct attempts
+  and then switches. Everything through the relay is reliable and ordered (it is TCP underneath), which
+  the netcode tolerates since it never depended on loss. To stay inside the free plan's daily request
+  count (incoming WebSocket messages are billed twenty to one), a relayed client sends its input packet
+  every other tick; each packet already carries the last eight frames. Measured from one PC: about
+  95 ms added to the round trip. `tools/local_relay.gd` speaks the same frames on this PC so the game's
+  side can be tested without the service.
+- Connections whose own side cannot be punched (symmetric NAT) are told so; with the relay that is now
+  information rather than a dead end. UPnP and a tunnel address remain as manual ways in for a host who
+  wants a direct link badly enough.
 
 **Address codes, UPnP and tunnels** (`src/net/join_code.gd`, `src/net/upnp_port.gd`): the fallbacks. An
 address code is the host's IPv4 address (and port, if not the usual 27815) in a 32-letter alphabet without

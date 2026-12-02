@@ -34,6 +34,9 @@ var corrections: Dictionary = {}
 ## Ticks since anything arrived from the server.
 var silent_ticks: int = 0
 var snapshots_seen: int = 0
+## Roughly how long an input takes to come back as part of the server's
+## state, in milliseconds: the round trip plus up to one snapshot interval.
+var echo_ms: float = 0.0
 ## Largest correction of the local player seen so far, in pixels.
 var worst_self_correction: float = 0.0
 ## What the server last said about its lobby, or empty if it has none (the
@@ -141,7 +144,7 @@ func tick(raw: InputFrame) -> void:
 
 	_seq += 1
 	var frame := NetProto.quantize(raw)
-	_pending.append([_seq, frame])
+	_pending.append([_seq, frame, Time.get_ticks_msec()])
 	if _pending.size() > MAX_PENDING:
 		_pending.pop_front()
 	var b := StreamPeerBuffer.new()
@@ -241,8 +244,13 @@ func _rewind() -> void:
 		return
 	_applied_tick = _snap_tick
 	_remote = _snap_inputs
+	var sent_at := -1
 	while not _pending.is_empty() and _pending[0][0] <= _snap_ack:
+		sent_at = _pending[0][2]
 		_pending.pop_front()
+	if sent_at >= 0:
+		var sample := float(Time.get_ticks_msec() - sent_at)
+		echo_ms = sample if echo_ms == 0.0 else lerpf(echo_ms, sample, 0.1)
 	for entry: Array in _pending:
 		sim.step(_inputs(entry[1]))
 	sim.events.clear()

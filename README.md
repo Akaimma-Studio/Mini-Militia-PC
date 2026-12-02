@@ -257,6 +257,16 @@ PowerShell. If that is unavailable the quiet tries are skipped.
 
 Two players behind the same router are simply pointed at each other's local address.
 
+**The relay, for when a direct link will not form.** Some pairs of connections cannot be linked directly
+whatever is tried. For those the game has a relay: a small program on Cloudflare's network
+([relay/](relay)) that both games connect out to, which every network allows, and which passes the game's
+packets between them. A host connects to it as soon as its lobby opens. A joiner makes two direct
+attempts (a few seconds) and, if neither links, goes through the relay without being asked. Players who
+link directly and players who come through the relay can be in the same game. The Esc screen says which
+way you are connected. Through the relay everything takes a detour, about a tenth of a second there and
+back as measured from one PC in Bangladesh; your own movement still responds at once, and other
+players are a little further behind.
+
 **What leaves your PC to make that work, and to whom.**
 
 - *The meeting point* is [ntfy.sh](https://ntfy.sh), a free, open-source message service, used without an
@@ -271,6 +281,14 @@ Two players behind the same router are simply pointed at each other's local addr
 - It is somebody else's free service. If it is down or slow, the lobby says the game code is not
   available and falls back to same-network codes; to use another copy of the service, change `SERVER`
   in [src/net/ntfy_board.gd](src/net/ntfy_board.gd).
+- *The relay* runs on Cloudflare, under the account of whoever deployed it; its address is in
+  [data/relay.json](data/relay.json). When a game goes through it, the game's packets (positions, shots,
+  names) pass through Cloudflare, encrypted on the way there and back but readable by the relay itself,
+  which only forwards them and keeps nothing. It runs on Cloudflare's free plan, which allows about
+  100,000 requests a day with twenty relayed packets counted as one: a few hours of relayed play. When
+  the day's allowance is used up, joining through the relay fails until midnight UTC; direct links are
+  not affected. To run your own, see [relay/wrangler.toml](relay/wrangler.toml), then put its address in
+  `data/relay.json`. An empty address there turns the relay off.
 
 **When it does not get through.** A minority of connections cannot be linked directly: some mobile
 hotspots and some providers hand every outgoing connection a different port, and then nobody outside can
@@ -293,14 +311,14 @@ host's packets aimed at the address the joiner announced; a code for a game whos
 game has ended; the address lookup works against the real STUN servers, and this PC's router keeps one
 port for all destinations, which is the kind that can be reached. A full fight with eight players costs each
 client about 27 KB a second.
-**Not** yet confirmed between two homes. The first real attempts, in both directions between two
-providers, found the game and then failed to link; a later version that started both sides together
-failed too, with the joiner hearing nothing from the host in eleven tries. The cause was then measured
-rather than guessed, on one of the two connections: an uninvited packet does make that provider move the
-port, and a short-lived opening packet does prevent it. The quiet opening described above is built on
-that measurement and works against a test server from that connection. What one PC cannot show is the
-whole exchange between two homes: that needs the next real try. If it still fails, the remaining answer
-is a relay server that carries the game's traffic, which this project does not have. A phone hotspot is a poor stand-in for a second home: many of them are the kind that cannot be
+A direct link between two homes has still not been seen to work. The first real attempts, in both
+directions between two providers, found the game and then failed to link; so did a version that started
+both sides together, and one that opened quietly with short-lived packets (that last one was built on a
+measurement of what one of the two providers does, and works against a test server from that
+connection, but did not link the two homes). That is why the relay exists. The relay has been checked
+from one PC through the real Cloudflare deployment: a host with one player linked directly and another
+through the relay at the same time, all three agreeing on the score, and the fallback from failed direct
+attempts to the relay. What has not been done yet is two people in two homes playing through it. A phone hotspot is a poor stand-in for a second home: many of them are the kind that cannot be
 reached, and a failure there says little about ordinary broadband. Also not checked: the firewall prompt,
 UPnP on a real router, a real tunnel.
 
@@ -341,7 +359,8 @@ src/input/   key bindings and the keyboard/mouse adapter
 src/view/    everything drawn in the world: characters, map, backdrop, pickups, camera, particles
 src/ui/      the HUD and the front menu
 src/net/     network play: protocol, server, predicting client, the ENet wire, game codes and the meeting point,
-             address lookup (STUN), address codes, router port opening
+             address lookup (STUN), the relay connection, address codes, router port opening
+relay/       the relay itself, a Cloudflare Worker (deploy with wrangler)
 src/audio/   synthesized sounds and the event-to-sound mapping
 src/game/    one running session: steps the simulation and connects it to input, view, HUD and audio
 src/dev/     the input self-test
@@ -372,11 +391,17 @@ Used by the tests and for taking screenshots. They never grab the mouse and are 
 | `--lobby` | With `--host`: open a lobby first instead of starting the round at once |
 | `--meet`, `--room=CODE` | With `--lobby --bind=127.0.0.1`: put the game on the meeting point anyway, under a given game code |
 | `--no-meet` | With `--lobby`: no game code, no outside services |
+| `--relay=ADDRESS`, `--no-relay` | Use another relay than the one in `data/relay.json`, or none |
+| `--relay-only` | With `--join`: skip the direct attempts and go straight through the relay |
 | `--start-when=N` | With `--lobby`: press Start as soon as N people have joined and are ready |
 | `--ready` or `--ready=N` | With `--join`: say ready at once, or at tick N |
 | `--netlog` | Print the scoreboard every ten seconds, to compare a host with its clients |
 | `--pause-at=N` | Open the in-game menu at tick N, to capture it |
 | `--menu=host`, `--menu-shot=FILE`, `--menu-auto=STEP` | Open the front menu on a panel, save a picture of it, or work it unattended |
+
+`tools/local_relay.gd` is a stand-in for the relay that runs on this PC and speaks the same frames, for
+testing the game's side without any outside service:
+`tools/godot.sh --headless -s res://tools/local_relay.gd -- --port=27930`, then `--relay=ws://127.0.0.1:27930`.
 
 Two more tools for anyone changing a map or the bots, run from Git Bash:
 `tools/godot.sh --headless -s res://tools/bot_report.gd -- --map=burrow` plays bot-only matches and reports
@@ -391,5 +416,5 @@ Example, from Git Bash: `tools/godot.sh -w --resolution 1280x720 -- --autopilot 
 | 1. Playable prototype | Movement, jump, jetpack, mouse aim, one weapon, one map, health and death | Done |
 | 2. Complete combat | Weapons, switching, ammo, grenades, explosions, melee, pickups, armor, rounds; sound brought forward | Done, awaiting a playtest |
 | 3. Multiplayer | Hosting, a lobby with ready and countdown, joining mid-match, prediction and reconciliation, server-authoritative combat | Built; tested on one PC and over a simulated bad link. Needs a match between two PCs |
-| 4. Internet play | One game code that works across networks (meeting point, STUN, hole punching), with UPnP and tunnel addresses as fallbacks; ping display, timeouts | Built; the meeting point and address lookup are tested live, a link between two different routers has not been tried yet |
+| 4. Internet play | One game code that works across networks: meeting point, STUN, hole punching, and a relay for when no direct link forms; UPnP and tunnel addresses as manual fallbacks | Built. Direct links between two homes have not worked in real tries; the relay works from one PC through the real deployment and awaits a try between two homes |
 | 5. Polish | Team mode, menus, key remapping, settings, .exe build | Planned |

@@ -1,4 +1,4 @@
 {
-  "_comment": "Address of the relay that carries the game for players who cannot be linked directly, for example wss://jetbrawl-relay.example.workers.dev . Empty means no relay.",
-  "url": ""
+  "_comment": "Address of the relay that carries the game for players who cannot be linked directly. Empty means no relay. The relay itself is in relay/ (a Cloudflare Worker).",
+  "url": "wss://jetbrawl-relay.nayem-a0f.workers.dev"
 }

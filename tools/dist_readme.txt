@@ -42,9 +42,12 @@ While joining, the game briefly runs Windows PowerShell to send a few special ne
 packets that open your own router toward the host. Some antivirus programs ask about
 a game starting PowerShell; allow it, or joining across networks may not work.
 
-Joining makes up to 11 tries and can take half a minute. If a friend still cannot get
-in, swap who hosts and try once more. If that fails too, both players can find a file
-called godot.log (press Windows+R and open  %APPDATA%\Godot\app_userdata\Jetbrawl\logs )
+The game first tries to link the two PCs directly. If that does not work within a few
+seconds it goes through a relay on the internet instead, by itself; play is then a
+little less immediate, and the Esc screen says "through the relay". The relay has a
+daily allowance, so if joining through it fails late in a long day, try again tomorrow.
+
+If a friend still cannot get in, both players can find a file called godot.log (press Windows+R and open  %APPDATA%\Godot\app_userdata\Jetbrawl\logs )
 which lists what each try did.
 
 A few internet connections (some phone hotspots and some providers) do not allow

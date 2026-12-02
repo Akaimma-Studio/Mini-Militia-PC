@@ -439,7 +439,7 @@ func _net_lines() -> Array[String]:
 		if _netlog:
 			lines.append("connected to " + _link.peer_address(_server_peer))
 	elif mode == Mode.CLIENT and _via_relay:
-		lines.append("Joined %s      through the relay" % _target_text)
+		lines.append("Joined %s      through the relay, about %d ms round trip" % [_target_text, int(_client.echo_ms)])
 	return lines
 
 
@@ -1238,10 +1238,10 @@ func _print_netlog(label: String) -> void:
 	if _stun != null and mode == Mode.HOST:
 		meet += "  address lookup: ok=%s changes_port=%s" % [_stun.ok, _stun.changes_port]
 	if mode == Mode.CLIENT and _via_relay and _server_peer != 0:
-		meet = "  connected through the relay"
+		meet = "  connected through the relay, about %d ms from key to state" % int(_client.echo_ms)
 	elif mode == Mode.CLIENT and _link != null and _server_peer != 0:
 		var at := _link.peer_address(_server_peer)
-		meet = "  connected to %s" % ("this PC" if at.begins_with("127.") else ("a local address" if at.begins_with("192.168.") or at.begins_with("10.") or at.begins_with("172.") else "a public address"))
+		meet = "  about %d ms from key to state; connected to %s" % [int(_client.echo_ms), ("this PC" if at.begins_with("127.") else ("a local address" if at.begins_with("192.168.") or at.begins_with("10.") or at.begins_with("172.") else "a public address"))]
 	if view == null:
 		print("netlog %s %s still in the lobby%s" % [Mode.keys()[mode], label, meet])
 		return
