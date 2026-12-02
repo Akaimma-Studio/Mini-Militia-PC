@@ -173,7 +173,7 @@ func _build_rock_shape(mb: MeshBuilder, poly: PackedVector2Array, index: int) ->
 		y += rng.randf_range(40.0, 62.0)
 
 	# Stones set into the rock, away from its edges.
-	var count := int(box.get_area() / 14000.0)
+	var count := int(box.get_area() / 20000.0)
 	for i in count:
 		var c := Vector2(rng.randf_range(box.position.x, box.end.x), rng.randf_range(box.position.y, box.end.y))
 		var r := rng.randf_range(6.0, 15.0)

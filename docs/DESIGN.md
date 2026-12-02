@@ -93,7 +93,7 @@ forwards UDP to the host works: playit.gg, router port forwarding, a VPN mesh, o
 | Hit registration at high ping | Shots that looked good miss | Server-side lag compensation, bounded so high-ping players cannot shoot far into the past |
 | Windows firewall | First launch as host triggers a firewall prompt; declining blocks joins | Explain in the host screen and README; connection test button |
 | Feel cannot be judged by the agent | Tests prove behaviour, not fun | All tuning in JSON; needs play sessions from a person after each milestone |
-| Draw-call cost | Found in M1: every circle and line was its own draw call, 10 ms per frame | Fixed in M1: scenery is baked into meshes and moving things batch through one texture. Measured with 8 players at 1440p: 1.4 ms per frame |
+| Draw-call cost | Found in M1: every circle and line was its own draw call, 10 ms per frame | Fixed in M1: scenery is baked into meshes and moving things batch through one texture. Measured on Burrow Hill with 8 players at 1440p: about 0.6 ms of render CPU and 0.5 ms of GPU per frame, 0.6 ms per game tick |
 | Standalone build | Needs a 1 GB export-template download; unsigned .exe triggers SmartScreen | Milestone 5; document the warning |
 | Scope | Eight weapons, three maps, three modes, menus, audio, netcode | Milestones with a test gate each; nothing is called done until it is verified |
 

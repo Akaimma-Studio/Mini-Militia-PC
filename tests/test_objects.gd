@@ -199,6 +199,25 @@ func test_crate_blocks_until_broken_then_waits_to_come_back() -> void:
 	check(sim.world.box_blocked(Rect2(790, 960, 20, 20)), "solid again")
 
 
+func test_stacked_crate_falls_with_its_support() -> void:
+	var sim := make_sim(_room({"crates": [
+		{"pos": [800, 1000], "size": [60, 60], "health": 40, "respawn": 1.0},
+		{"pos": [800, 1000], "size": [60, 60], "health": 40, "respawn": 1.0},
+	]}))
+	var w := sim.world
+	near((w.crates[1]["rect"] as Rect2).end.y, (w.crates[0]["rect"] as Rect2).position.y, 0.001, "the second crate sits on the first")
+	sim._damage_crate(0, 999.0, 0)
+	check(sim.crate_wait[1] > 0.0, "breaking the bottom crate breaks the one on top")
+	check(not w.box_blocked(Rect2(790, 900, 20, 20)), "nothing is left hanging in the air")
+	# The top one must not come back before the bottom one does.
+	sim.crate_wait[1] = 0.05
+	sim.crate_wait[0] = 0.6
+	run(sim, 20)
+	check(w.dyn_on[w.crates[1]["slot"]] == 0, "the top crate waits for its support")
+	run(sim, seconds(sim, 1.5))
+	check(w.dyn_on[w.crates[0]["slot"]] == 1 and w.dyn_on[w.crates[1]["slot"]] == 1, "both are back in the end")
+
+
 # --- Barrels ---------------------------------------------------------------------
 
 func test_barrels_chain_and_credit_the_shooter() -> void:

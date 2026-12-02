@@ -152,7 +152,7 @@ tweaks. Each one is a short recipe that is easy to change, and loudness per soun
 
 Runs without opening a window and exits non-zero on failure. Two parts:
 
-- **Simulation tests** (`tests/`, 108 checks): movement, jumping, jetpack and fuel; walking up and down
+- **Simulation tests** (`tests/`, 109 checks): movement, jumping, jetpack and fuel; walking up and down
   slopes, kerbs, steep faces and thin rock; caves; launch pads, rings, teleporters, hazards, barrels, crates
   and moving platforms; fire rate, magazines and
   reloads; head and body hits, range falloff, crouching; every weapon class, switching, reserve ammo;
@@ -241,4 +241,4 @@ Example, from Git Bash: `tools/godot.sh -w --resolution 1280x720 -- --autopilot 
 | 2. Complete combat | Weapons, switching, ammo, grenades, explosions, melee, pickups, armor, rounds; sound brought forward | Done, awaiting a playtest |
 | 3. Multiplayer | Hosting, lobby, joining, prediction and reconciliation, server-authoritative combat | Next |
 | 4. Internet play | UDP tunnel support, join codes, diagnostics, latency handling | Planned |
-| 5. Polish | A third map, team mode, menus, key remapping, settings, .exe build | Planned |
+| 5. Polish | Team mode, menus, key remapping, settings, .exe build | Planned |

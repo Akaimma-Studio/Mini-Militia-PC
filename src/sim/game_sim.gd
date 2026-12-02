@@ -48,6 +48,8 @@ var _idle := InputFrame.new()
 var _plat_travel := PackedInt32Array()
 var _plat_hold := PackedInt32Array()
 var _slot_crate: Dictionary = {}  # dynamic slot -> crate index
+## For a crate stacked on another: the index of the one it rests on, else -1.
+var _crate_support := PackedInt32Array()
 
 
 func _init(p_tuning: Tuning, p_weapons: WeaponDB, p_world: World, p_seed: int = 1) -> void:
@@ -69,6 +71,13 @@ func _init(p_tuning: Tuning, p_weapons: WeaponDB, p_world: World, p_seed: int = 
 	platform_phase.resize(world.platforms.size())
 	for i in world.crates.size():
 		_slot_crate[world.crates[i]["slot"]] = i
+		var mine: Rect2 = world.crates[i]["rect"]
+		var under := -1
+		for j in world.crates.size():
+			var other: Rect2 = world.crates[j]["rect"]
+			if j != i and absf(mine.end.y - other.position.y) < 1.0 and mine.end.x > other.position.x and mine.position.x < other.end.x:
+				under = j
+		_crate_support.append(under)
 	for def in world.platforms:
 		_plat_travel.append(MapObjects.platform_travel(def, tuning.tick_rate))
 		_plat_hold.append(MapObjects.platform_hold(def, tuning.tick_rate))
@@ -678,6 +687,10 @@ func _damage_crate(i: int, amount: float, by: int) -> void:
 		crate_wait[i] = def["respawn"]
 		var r: Rect2 = def["rect"]
 		events.append({"type": &"object_destroyed", "kind": &"crate", "index": i, "pos": r.get_center(), "by": by})
+		# Anything stacked on it goes too, rather than hanging in the air.
+		for j in world.crates.size():
+			if _crate_support[j] == i and crate_wait[j] <= 0.0:
+				_damage_crate(j, crate_hp[j] + 1.0, by)
 
 
 ## Fuses burning down, and broken things coming back.
@@ -706,9 +719,9 @@ func _step_objects(dt: float) -> void:
 		crate_wait[i] -= dt
 		if crate_wait[i] > 0.0:
 			continue
-		# Never reappear around somebody: wait until the space is empty.
+		# Never reappear around somebody, or before the crate it stands on.
 		var r: Rect2 = world.crates[i]["rect"]
-		var occupied := false
+		var occupied := _crate_support[i] >= 0 and crate_wait[_crate_support[i]] > 0.0
 		for id in order:
 			var q: PlayerState = players[id]
 			if q.alive and q.box(tuning).intersects(r):
