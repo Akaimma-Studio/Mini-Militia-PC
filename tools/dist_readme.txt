@@ -44,7 +44,7 @@ a game starting PowerShell; allow it, or joining across networks may not work.
 
 Joining makes up to 11 tries and can take half a minute. If a friend still cannot get
 in, swap who hosts and try once more. If that fails too, both players can find a file
-called godot.log (press Windows+R and open  %APPDATA%\Godotpp_userdata\Jetbrawl\logs )
+called godot.log (press Windows+R and open  %APPDATA%\Godot\app_userdata\Jetbrawl\logs )
 which lists what each try did.
 
 A few internet connections (some phone hotspots and some providers) do not allow
