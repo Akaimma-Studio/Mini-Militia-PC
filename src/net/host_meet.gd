@@ -14,8 +14,12 @@ extends RefCounted
 
 enum State { OFF, STARTING, OPEN, FAILED }
 
-## Seconds to keep aiming packets at a joiner.
+## Seconds to keep aiming packets at a joiner that says nothing about timing
+## (a copy of the game from before attempts were synchronised).
 const PUNCH_SECONDS := 10.0
+## Seconds to keep aiming at the address given for one synchronised attempt.
+## The joiner moves to a fresh port for its next attempt.
+const ATTEMPT_SECONDS := 3.0
 
 var state: State = State.OFF
 var code: String = ""
@@ -25,7 +29,7 @@ var notes_seen: int = 0
 
 var _board: Object
 var _note: Dictionary = {}
-var _targets: Array = []  # [ip, port, seconds left, seconds until next packet]
+var _targets: Array = []  # [ip, port, seconds left, seconds until next packet, seconds between packets]
 var _seen: Dictionary = {}
 var _posted: bool = false
 var _posting: bool = false
@@ -61,12 +65,17 @@ func tick(delta: float) -> Array:
 				var pub: Variant = data.get("pub")
 				if pub is Array and pub.size() == 2 and str(pub[0]).is_valid_ip_address():
 					var key := "%s:%d" % [pub[0], int(pub[1])]
-					# The same joiner writes more than once in case a note is missed.
+					# A note that numbers its attempt is a starting gun: fire at once
+					# (or after the few milliseconds it asks for) and on every tick, so
+					# our first packet leaves as the joiner's does. See JoinMeet.
+					var timed := data.has("r")
+					var lasts := ATTEMPT_SECONDS if timed else PUNCH_SECONDS
+					var wait := clampf(float(data.get("hd", 0)) / 1000.0, 0.0, 2.0) if timed else 0.0
 					if _seen.has(key):
-						_seen[key][2] = PUNCH_SECONDS
+						_seen[key][2] = lasts + wait
 					else:
 						notes_seen += 1
-						var target := [str(pub[0]), int(pub[1]), PUNCH_SECONDS, 0.0]
+						var target := [str(pub[0]), int(pub[1]), lasts + wait, wait, 0.0 if timed else 0.2]
 						_seen[key] = target
 						_targets.append(target)
 			"error":
@@ -92,7 +101,7 @@ func tick(delta: float) -> Array:
 		target[2] -= delta
 		target[3] -= delta
 		if target[3] <= 0.0 and target[2] > 0.0:
-			target[3] = 0.2
+			target[3] = target[4]
 			fire.append([target[0], target[1]])
 	_targets = _targets.filter(func(t: Array) -> bool: return t[2] > 0.0)
 	for key: String in _seen.keys():

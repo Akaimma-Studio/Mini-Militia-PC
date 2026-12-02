@@ -137,6 +137,20 @@ was refused by their router, and they did not want to run a tunnel program). The
   coming from, and punching needs both sides to send. The user chose the free public service over
   hosting their own. What that costs is written in the README: it is someone else's service, the host's
   note sits there scrambled for up to 12 hours, and a six-character key is not strong secrecy.
+- **What the first real test taught.** Two homes on two providers, both reporting one public port for all
+  destinations, found each other and failed to link, in both directions. The first design had the joiner
+  fire as soon as it had read the host's note, several hundred milliseconds before the host could learn of
+  it. On Linux-based provider NAT (very common), a packet arriving for a port that has not yet sent to
+  that source can be accepted for the router itself and leave a connection-tracking entry behind; when
+  the inside PC then sends to the same source, its packet collides with that entry and is given a
+  different public port, and the two sides miss each other for as long as packets keep the entry alive.
+  The answer is to start both sides together: the joiner's note is the signal, the host fires on reading
+  it, and the joiner fires on seeing its own note echoed from the same board (measured on one PC through
+  ntfy.sh: about 10 ms apart). Because the note does not reach both at exactly the same time, the joiner
+  makes up to eleven attempts, each from a fresh port (a stale entry is tied to the port pair), sweeping
+  a hold-back of 0 to 80 ms either way, then 900 ms either way for routers where one side plainly first
+  is what works. The host fires on every tick for three seconds per attempt. This is a reasoned fix for
+  an unseen cause: it has not yet been confirmed between those two homes.
 - No relay. Connections that cannot be punched (symmetric NAT on either side) fail with a message that
   says which side, and the lobby then offers UPnP and a tunnel address as manual ways in. A relay would
   fix those cases and needs a server with bandwidth, which this project does not have.

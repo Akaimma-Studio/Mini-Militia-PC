@@ -232,8 +232,16 @@ each other at the same moment:
 1. Each game asks a public STUN server "what address and port do I appear to come from?".
 2. The host pins a note with its answer on a notice board at the meeting point; the joiner looks the note
    up with the game code and pins its own.
-3. Both fire a few packets at each other. Each router now expects the other side, and the real connection
-   goes straight from PC to PC. Nothing of the game itself passes through anyone's server.
+3. Both fire a few packets at each other at the same moment. Each router now expects the other side, and
+   the real connection goes straight from PC to PC. Nothing of the game itself passes through anyone's
+   server.
+
+"At the same moment" matters. Many providers' networks remember a packet that turns up before anything
+was sent the other way, and from then on send the reply out through a different port, so the two games
+never meet. The joiner's note is therefore a starting gun: the host fires when it reads it, and the
+joiner fires when it sees its own note come back from the board. If that does not link them, the joiner
+tries again from a fresh port, up to eleven times in about half a minute, each time asking one side to
+hold back a few more milliseconds, and finally with one side plainly first.
 
 Two players behind the same router are simply pointed at each other's local address.
 
@@ -273,9 +281,13 @@ host's packets aimed at the address the joiner announced; a code for a game whos
 game has ended; the address lookup works against the real STUN servers, and this PC's router keeps one
 port for all destinations, which is the kind that can be reached. A full fight with eight players costs each
 client about 27 KB a second.
-**Not** checked, because it takes a second network: a connection between two different routers. That is
-the whole point of the game code, and one PC cannot prove it. The first real test is you and a friend in
-two homes. A phone hotspot is a poor stand-in for a second home: many of them are the kind that cannot be
+**Not** yet working between two homes. The first real attempts, in both directions between two providers,
+found the game and then failed to link, with both connections looking reachable. The cause that fits is
+the one described above (the joiner used to fire well before the host), and the simultaneous start and
+the retries were built in answer to it; on one PC the two sides now start within about 10 ms of each
+other through the real meeting point. Whether that is enough between those two providers is not known
+until it is tried. If it is not, the remaining answer is a relay server that carries the game's traffic,
+which this project does not have. A phone hotspot is a poor stand-in for a second home: many of them are the kind that cannot be
 reached, and a failure there says little about ordinary broadband. Also not checked: the firewall prompt,
 UPnP on a real router, a real tunnel.
 

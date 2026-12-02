@@ -23,13 +23,24 @@ const BOT_NAMES: Array[String] = ["Rivet", "Gasket", "Sprocket", "Dynamo", "Pist
 const CONNECT_TICKS := 8 * 60
 ## The same when joining by game code: the two routers may need a few tries.
 const CODE_CONNECT_TICKS := 14 * 60
+## Joining by game code makes several attempts, each from a fresh port.
+## [milliseconds the host holds back, milliseconds the joiner holds back]:
+## first both at once, then with small shifts either way (the starting gun
+## does not reach both at exactly the same moment), then plainly one side
+## first for the routers where that works.
+const ATTEMPTS: Array = [
+	[0, 0], [0, 15], [15, 0], [0, 30], [30, 0], [0, 50], [50, 0], [0, 80], [80, 0], [0, 900], [900, 0],
+]
+## How long one attempt is given.
+const ATTEMPT_MSEC := 2500
 ## Ticks of silence from the host before the connection counts as lost.
 const SILENCE_TICKS := 6 * 60
 
 ## Command-line options (see README): bots, skill, map, kills, seed, name, volume, zoom, spawn,
 ## host, lobby, port, bind, upnp, tunnel, join, meet (use the meeting point even when bound to
 ## this PC only), room (a fixed game code), announce (joining while bound to this PC only: a
-## stand-in public address to announce, so the note really travels),
+## stand-in public address to announce, so the note really travels), fail-tries (joining by
+## code: make this many attempts fail first),
 ## and for automated runs: autopilot, selftest, tour, no-grab, sound, shots, shot-every,
 ## quit-after, perf, netlog, pause-at, leave-at, start-when (host: press Start once this many
 ## people are in and ready), cancel-once (host: press Cancel partway through the first countdown),
@@ -72,8 +83,16 @@ var _join_stage: int = 0
 var _room: String = ""
 var _join_port: int = 0
 var _punch_ticks: int = 0
+var _join_public: Dictionary = {}
+var _attempt: int = 0
+var _attempt_phase: int = 0
+var _announced_at: int = 0
+var _fire_at: int = 0
+var _punch_until: int = 0
+var _attempt_deadline: int = 0
 var _punches_aimed: int = 0
 var _notes_counted: int = 0
+var _notes_logged: int = 0
 var _players_at_note: int = 0
 var _arrival_wait: float = 0.0
 var _blocked_note: String = ""
@@ -269,7 +288,11 @@ func _host_meet_tick() -> void:
 	if _host_meet == null or _link == null:
 		return
 	var dt := 1.0 / _tuning.tick_rate
-	for target: Array in _host_meet.tick(dt):
+	var aimed: Array = _host_meet.tick(dt)
+	if _netlog and not aimed.is_empty() and _host_meet.notes_seen > _notes_logged:
+		_notes_logged = _host_meet.notes_seen
+		print("netlog host first fires for note %d at %d ms" % [_notes_logged, Time.get_unix_time_from_system() * 1000.0 as int % 100000])
+	for target: Array in aimed:
 		_punches_aimed += 1
 		if not _loopback_only():
 			_link.punch(target[0], target[1])
@@ -278,14 +301,14 @@ func _host_meet_tick() -> void:
 	if _host_meet.notes_seen > _notes_counted:
 		_notes_counted = _host_meet.notes_seen
 		_players_at_note = _server.player_count()
-		_arrival_wait = 16.0
+		_arrival_wait = 34.0
 	elif _arrival_wait > 0.0:
 		_arrival_wait -= dt
 		if _server.player_count() > _players_at_note:
 			_arrival_wait = 0.0
 			_blocked_note = ""
 		elif _arrival_wait <= 0.0:
-			_blocked_note = "Someone tried to join with your code and could not get through. On this PC, make sure Windows Firewall and any antivirus allow Jetbrawl (on both Private and Public networks)."
+			_blocked_note = "Someone tried to join with your code and could not get through. If it keeps happening, the networks between you are not allowing a direct link. It is also worth checking that Windows Firewall and any antivirus allow Jetbrawl on this PC."
 	_keepalive_left -= dt
 	if _keepalive_left <= 0.0 and _stun != null and _stun.ok and not _stun.keepalive_to.is_empty():
 		_keepalive_left = 15.0
@@ -374,6 +397,7 @@ func _start_client() -> void:
 			var given := JoinCode.parse_target(str(options.get("announce", "")))
 			if given["ok"] and given.has("host"):
 				stand_in = {"ip": given["host"], "port": given["port"]}
+			_join_public = stand_in
 			_join_meet = JoinMeet.new()
 			_join_meet.start(_board, _room, stand_in)
 			_join_stage = 2
@@ -394,50 +418,101 @@ func _start_client() -> void:
 
 ## Joining by game code, up to the point where a connection attempt is under way.
 func _join_tick() -> void:
-	var dt := 1.0 / _tuning.tick_rate
 	match _join_stage:
 		1:
 			if not _stun.done:
 				return
 			_stun.finish()
+			_join_public = {"ip": _stun.public_ip, "port": _stun.public_port} if _stun.ok else {}
 			_join_meet = JoinMeet.new()
-			_join_meet.start(_board, _room, {"ip": _stun.public_ip, "port": _stun.public_port} if _stun.ok else {})
+			_join_meet.start(_board, _room, _join_public)
 			_join_stage = 2
 		2:
-			_join_meet.tick(dt)
+			_join_meet.tick()
 			if _join_meet.state == JoinMeet.State.FAILED:
 				_end(_join_meet.problem)
 			elif _join_meet.state == JoinMeet.State.FOUND:
-				_link = EnetLink.new()
-				var bind := "127.0.0.1" if _loopback_only() else "*"
-				if _link.open_client(bind, _join_port) != OK and _link.open_client(bind, 0) != OK:
-					_link = null
-					_end("Could not start a connection.")
-					return
-				_status.text = "Found game %s. Connecting ..." % _target_text
-				_punch_ticks = 0
+				_attempt = 0
+				_attempt_phase = 0
 				_join_stage = 3
 		3:
-			# A short burst toward the host first, so our own router is already
-			# expecting its answer when the real connection attempt goes out.
-			_join_meet.tick(dt)
-			_punch_ticks += 1
+			_attempt_tick()
+
+
+## One attempt at linking up, from a port of its own. The first reuses the
+## port whose public address was looked up at the start; later ones look up
+## a fresh one, because whatever went wrong on the way is tied to the port.
+func _attempt_tick() -> void:
+	var now := Time.get_ticks_msec()
+	_join_meet.tick()
+	match _attempt_phase:
+		0:
+			_status.text = "Found game %s. Connecting ... (try %d of %d)" % [_target_text, _attempt + 1, ATTEMPTS.size()]
+			if _loopback_only() or _attempt == 0:
+				_attempt_phase = 2
+			else:
+				_join_port = 30000 + randi() % 20000
+				_stun = StunProbe.new()
+				_stun.start(_join_port)
+				_attempt_phase = 1
+		1:
+			if not _stun.done:
+				return
+			_stun.finish()
+			_join_public = {"ip": _stun.public_ip, "port": _stun.public_port} if _stun.ok else {}
+			_attempt_phase = 2
+		2:
+			if _link != null:
+				_link.close()
+			_link = EnetLink.new()
+			var bind := "127.0.0.1" if _loopback_only() else "*"
+			if _link.open_client(bind, _join_port) != OK and _link.open_client(bind, 0) != OK:
+				_link = null
+				_end("Could not start a connection.")
+				return
+			_join_meet.announce(_join_public, _attempt, ATTEMPTS[_attempt][0])
+			_announced_at = now
+			_attempt_phase = 3
+		3:
+			# Our own note coming back is the starting gun (the host sees it at
+			# about the same moment). Do not wait for it for ever.
+			if _join_meet.echoed or _join_public.is_empty() or now - _announced_at > 1500:
+				_fire_at = now + int(ATTEMPTS[_attempt][1])
+				_attempt_phase = 4
+		4:
+			if now < _fire_at:
+				return
+			# The public address goes first: it is the one that must leave from the port we announced.
 			var far: Array = _join_meet.host_public
-			var punching := not far.is_empty() and not _loopback_only()
-			if punching and _punch_ticks % 6 == 1:
-				_link.punch(far[0], far[1])
-			if not punching or _punch_ticks >= 36:
-				# The public address goes first: it is the one that must leave from the port we announced.
-				var targets: Array = _join_meet.candidates.duplicate()
-				if targets.has(far):
-					targets.erase(far)
-					targets.push_front(far)
-				if _link.connect_many(targets) != OK:
-					_link = null
-					_end("Could not start a connection.")
-					return
-				_wait_ticks = 0
-				_join_stage = 4
+			var targets: Array = _join_meet.candidates.duplicate()
+			if targets.has(far):
+				targets.erase(far)
+				targets.push_front(far)
+			if _attempt < int(options.get("fail-tries", 0)):
+				targets = [["127.0.0.1", 9]]  # for testing the retries: an address nobody answers at
+			if _link.connect_many(targets) != OK:
+				_link = null
+				_end("Could not start a connection.")
+				return
+			if _netlog:
+				print("netlog try %d fires at %d ms (own note seen back: %s)" % [_attempt + 1, Time.get_unix_time_from_system() * 1000.0 as int % 100000, _join_meet.echoed])
+			_punch_until = now + 700
+			_attempt_deadline = now + ATTEMPT_MSEC
+			_join_stage = 4
+
+
+## The attempt under way has failed. Starts the next one, or returns false
+## when there are none left.
+func _next_attempt() -> bool:
+	if _room == "" or _attempt + 1 >= ATTEMPTS.size():
+		return false
+	_attempt += 1
+	_attempt_phase = 0
+	_join_stage = 3
+	if _link != null:
+		_link.close()
+		_link = null
+	return true
 
 
 # --- The lobby -------------------------------------------------------------------
@@ -746,20 +821,33 @@ func _client_tick() -> void:
 		_join_tick()
 		return
 	if _join_meet != null and _server_peer == 0:
-		_join_meet.tick(1.0 / _tuning.tick_rate)  # writes our note again while we are not in yet
+		# An attempt is under way: keep opening our own router toward the host for
+		# a moment, and move on to the next attempt if this one gets no answer.
+		_join_meet.tick()
+		var now := Time.get_ticks_msec()
+		var far: Array = _join_meet.host_public
+		if now < _punch_until and not far.is_empty() and not _loopback_only():
+			_link.punch(far[0], far[1])
+		if now > _attempt_deadline:
+			if not _next_attempt():
+				_end(_no_answer())
+			return
 	for ev: Array in _link.poll():
 		match ev[0]:
 			EnetLink.OPENED:
 				_server_peer = ev[1]
+				_wait_ticks = 0
 				_client.connected()
 				if _join_meet != null:
 					_join_meet.close()
+				if _netlog and _room != "":
+					print("netlog linked on try %d of %d" % [_attempt + 1, ATTEMPTS.size()])
 			EnetLink.CLOSED:
 				if view != null:
 					_end("The host ended the game.")
 				elif _was_in_lobby:
 					_end("The host closed the lobby.")
-				else:
+				elif not _next_attempt():
 					_end(_no_answer())
 				return
 			EnetLink.PACKET:
@@ -788,7 +876,9 @@ func _client_tick() -> void:
 				_save_shot(_ticks_run, "lobby")
 			if _client.silent_ticks > SILENCE_TICKS:
 				_end("The connection to the host was lost.")
-		elif _wait_ticks > (CODE_CONNECT_TICKS if _room != "" else CONNECT_TICKS):
+		elif _room == "" and _wait_ticks > CONNECT_TICKS:
+			_end(_no_answer())
+		elif _room != "" and _server_peer != 0 and _wait_ticks > CODE_CONNECT_TICKS:
 			_end(_no_answer())
 		return
 	if _client.silent_ticks > SILENCE_TICKS:
@@ -831,7 +921,7 @@ func _no_answer() -> String:
 	if same:
 		return found + "You and the host share one public address. On the same Wi-Fi that means the host's PC is blocking the game: they should allow Jetbrawl in Windows Firewall (Private and Public) and in any antivirus. In different homes it means your provider puts you both behind one address, which this game cannot get around."
 	if host_nat == "ok":
-		return found + "Both internet connections look able to link directly, so the likeliest obstacle is the host's PC: they should allow Jetbrawl in Windows Firewall (Private and Public networks) and in any antivirus or security program. Hosting it yourself and sending them your code is worth trying too."
+		return found + "Both internet connections look able to link directly, and %d tries were made, but the networks in between did not let the two games meet. Some providers' networks do this. Swapping who hosts is worth one try; it is also worth the host checking that Windows Firewall and any antivirus allow Jetbrawl." % ATTEMPTS.size()
 	return found + "The host's game could not work out its own public address, so yours could not aim at it. Host the game yourself and send them your code."
 
 

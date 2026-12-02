@@ -1,14 +1,21 @@
 class_name JoinMeet
 extends RefCounted
 ## A joiner's side of meeting up across the internet: reads the host's note
-## from its notice board, writes where it is itself coming from on the
-## joiners' board (so the host can open its router toward us), and hands back
-## the addresses to try, best first.
+## from its notice board to learn where the host is, and then, once per
+## attempt, writes where it is itself coming from on the joiners' board so
+## the host can open its router toward us.
+##
+## Timing matters more than it looks. Many provider networks remember a
+## packet that arrives before anything was sent the other way, and from then
+## on send the reply out through a different port, so the two games never
+## meet. Both sides therefore have to start sending at the same moment. The
+## joiner's note is the starting gun: the host fires when it sees the note,
+## and the joiner listens to the same board and fires when it sees its own
+## note come back. Each note may also ask the host to hold back a few
+## milliseconds, which lets a series of attempts sweep across the difference
+## in how fast the note reaches each side.
 
 enum State { ASKING, FOUND, FAILED }
-
-## When to write our note again if we are not in yet (seconds after the first).
-const REPEATS: Array[float] = [2.0, 5.0, 9.0]
 
 var state: State = State.ASKING
 var problem: String = ""
@@ -20,12 +27,14 @@ var host_public: Array = []
 var host_nat: String = "unknown"
 ## True when the host's public address is the same as ours.
 var same_address: bool = false
+## True once the note written by the latest announce() has come back to us on
+## the board, which is the moment the host sees it too.
+var echoed: bool = false
 
 var _board: Object
 var _code: String = ""
 var _mine: Dictionary = {}
-var _age: float = 0.0
-var _repeats_done: int = 0
+var _nonce: int = 0
 
 
 ## `public` is our own {ip, port} as the internet sees it, or {} if unknown.
@@ -33,23 +42,33 @@ func start(board: Object, code: String, public: Dictionary) -> void:
 	_board = board
 	_code = code
 	_mine = public
+	_board.listen(RoomCode.topic(code, "join"))
 	_board.ask(RoomCode.topic(code, "host"))
 
 
-func tick(delta: float) -> void:
+func tick(_delta: float = 0.0) -> void:
 	for ev: Array in _board.take():
 		if ev[0] == "asked" and state == State.ASKING:
 			_answer(ev[2], ev[3])
-	if state == State.FOUND and not _mine.is_empty():
-		_age += delta
-		if _repeats_done < REPEATS.size() and _age >= REPEATS[_repeats_done]:
-			_repeats_done += 1
-			_write()
+		elif ev[0] == "message" and _nonce != 0:
+			if int(RoomCode.open(_code, ev[2]).get("n", 0)) == _nonce:
+				echoed = true
 
 
-## Stops writing notes (we are in, or have given up).
+## Writes a note for one attempt: "I am coming from `public`; start opening
+## your router toward it `host_delay_ms` after you read this."
+func announce(public: Dictionary, attempt: int, host_delay_ms: int) -> void:
+	echoed = false
+	if public.is_empty():
+		_nonce = 0
+		return
+	_nonce = 1 + randi() % 2000000000
+	_board.post(RoomCode.topic(_code, "join"), RoomCode.seal(_code, {
+		"jb": 1, "pub": [public["ip"], public["port"]], "r": attempt, "hd": host_delay_ms, "n": _nonce,
+	}), false)
+
+
 func close() -> void:
-	_repeats_done = REPEATS.size()
 	_board.close()
 
 
@@ -88,12 +107,6 @@ func _answer(text: String, reached: bool) -> void:
 		_fail("The host's game did not say where it can be reached.")
 		return
 	state = State.FOUND
-	_write()
-
-
-func _write() -> void:
-	if not _mine.is_empty():
-		_board.post(RoomCode.topic(_code, "join"), RoomCode.seal(_code, {"jb": 1, "pub": [_mine["ip"], _mine["port"]]}), false)
 
 
 func _fail(why: String) -> void:

@@ -560,10 +560,57 @@ func test_host_and_joiner_find_each_other_through_the_meeting_point() -> void:
 
 	var joiner := JoinMeet.new()
 	joiner.start(FakeBoard.new(svc), host.code, {"ip": "198.51.100.7", "port": 40123})
-	joiner.tick(0.016)
+	joiner.tick()
 	check(joiner.state == JoinMeet.State.FOUND, "the joiner found the game (%s)" % joiner.problem)
 	check(joiner.candidates == [["203.0.113.5", 27815]], "and was told to try the host's public address: %s" % str(joiner.candidates))
 	check(joiner.host_nat == "unknown" and not joiner.same_address, "it knows nothing yet about the host's kind of connection")
+	check(host.tick(0.016).is_empty(), "the host aims at nobody until a joiner says it is ready")
+
+	# The joiner's note is the starting gun for both sides.
+	joiner.announce({"ip": "198.51.100.7", "port": 40123}, 0, 0)
+	check(not joiner.echoed, "the joiner has not seen its own note yet")
+	var fired: Array = host.tick(0.016)
+	joiner.tick()
+	check(fired == [["198.51.100.7", 40123]], "the host fires at where the joiner is coming from the moment it reads the note: %s" % str(fired))
+	check(joiner.echoed, "and the joiner sees its own note come back, which is its cue to fire too")
+	var shots := 0
+	var seconds := 0.0
+	var last_shot := 0.0
+	while seconds < 8.0:
+		seconds += 1.0 / 60.0
+		var now: Array = host.tick(1.0 / 60.0)
+		if not now.is_empty():
+			shots += now.size()
+			last_shot = seconds
+	check(shots > 150 and shots < 200, "it keeps firing on every tick (%d packets)" % shots)
+	check(last_shot > 2.6 and last_shot < 3.4, "for about three seconds, then stops (last at %.1f s)" % last_shot)
+	check(svc.posts == 2, "all with one note each (%d)" % svc.posts)
+
+	# A note may ask the host to hold back, so a later attempt can shift the timing.
+	joiner.announce({"ip": "198.51.100.7", "port": 40777}, 1, 500)
+	var early := 0
+	for k in 24:  # 0.4 s
+		early += host.tick(1.0 / 60.0).size()
+	var later := 0
+	for k in 24:
+		later += host.tick(1.0 / 60.0).size()
+	check(early == 0 and later > 10, "asked to wait half a second, the host does (%d packets early, %d after)" % [early, later])
+	check(host.notes_seen == 2, "each attempt, from its own port, counts as a note (%d)" % host.notes_seen)
+
+	# A copy of the game from before attempts were timed still gets its ten seconds of slower fire.
+	var old_board := FakeBoard.new(svc)
+	old_board.post(RoomCode.topic(host.code, "join"), RoomCode.seal(host.code, {"jb": 1, "pub": ["198.51.100.99", 41000]}), false)
+	var old_shots := 0
+	var old_last := 0.0
+	seconds = 0.0
+	while seconds < 14.0:
+		seconds += 1.0 / 60.0
+		for t: Array in host.tick(1.0 / 60.0):
+			if t[1] == 41000:
+				old_shots += 1
+				old_last = seconds
+	check(old_shots > 40 and old_shots < 60 and old_last > 9.0 and old_last < 11.0, "an older joiner is still served (%d packets, last at %.1f s)" % [old_shots, old_last])
+
 	# A host that has examined its own connection passes the verdict on, so a failed joiner can name the side at fault.
 	var picky := HostMeet.new()
 	var elsewhere := FakeService.new()
@@ -571,33 +618,8 @@ func test_host_and_joiner_find_each_other_through_the_meeting_point() -> void:
 	picky.tick(0.016)
 	var unlucky := JoinMeet.new()
 	unlucky.start(FakeBoard.new(elsewhere), picky.code, {"ip": "198.51.100.7", "port": 40123})
-	unlucky.tick(0.016)
+	unlucky.tick()
 	check(unlucky.state == JoinMeet.State.FOUND and unlucky.host_nat == "changes", "the joiner learns that the host cannot be reached directly (%s)" % unlucky.host_nat)
-
-	var fired: Array = host.tick(0.016)
-	check(fired == [["198.51.100.7", 40123]], "the host aims a packet at where the joiner is coming from: %s" % str(fired))
-	var shots := 0
-	var seconds := 0.0
-	var last_shot := 0.0
-	while seconds < 14.0:
-		seconds += 1.0 / 60.0
-		joiner.tick(1.0 / 60.0)
-		if seconds > 1.0 and seconds < 1.05:
-			joiner.close()  # as the game does once it is connected
-		var now: Array = host.tick(1.0 / 60.0)
-		if not now.is_empty():
-			shots += now.size()
-			last_shot = seconds
-	check(shots > 30 and shots < 120, "and keeps doing so a few times a second (%d packets)" % shots)
-	check(last_shot > 8.0 and last_shot < 13.5, "for about ten seconds, then stops (last at %.1f s)" % last_shot)
-	check(svc.posts == 2, "all with one note each (%d)" % svc.posts)
-	# A joiner who is not in yet writes again in case a note went missing, but only twice.
-	var slow := JoinMeet.new()
-	slow.start(FakeBoard.new(svc), host.code, {"ip": "198.51.100.9", "port": 40999})
-	var before := svc.posts
-	for i in 20 * 60:
-		slow.tick(1.0 / 60.0)
-	check(svc.posts - before == 4, "a joiner still waiting writes four notes in all, then stops (%d)" % (svc.posts - before))
 
 
 func test_two_players_behind_one_router_are_pointed_at_the_local_address() -> void:
