@@ -3,31 +3,67 @@ extends Node
 ## One running session: owns the simulation, steps it at a fixed rate and
 ## wires it to input, the world view, the HUD and sound.
 ##
-## Everything runs in-process against practice bots for now. The step is
-## already written the way a server will run it: collect one InputFrame per
-## player, advance the simulation, hand the resulting events to presentation.
+## Three ways to run:
+##  - SOLO: everything in this process, against practice bots.
+##  - HOST: the same, plus a NetServer that lets other people in. The host
+##    plays directly on the true simulation.
+##  - CLIENT: joined to somebody else's game. A NetClient owns the simulation
+##    here; it predicts ahead of the server and corrects itself from snapshots.
+## In all three the step has the same shape: collect one InputFrame per
+## player, advance, hand the resulting events to presentation.
+
+## The session is over and the player should be shown the menu again.
+## `message` says why if it was not their choice ("" otherwise).
+signal ended(message: String)
+
+enum Mode { SOLO, HOST, CLIENT }
 
 const BOT_NAMES: Array[String] = ["Rivet", "Gasket", "Sprocket", "Dynamo", "Piston", "Ratchet", "Flange"]
+## Ticks to wait for a host to answer before giving up.
+const CONNECT_TICKS := 8 * 60
+## Ticks of silence from the host before the connection counts as lost.
+const SILENCE_TICKS := 6 * 60
 
 ## Command-line options (see README): bots, skill, map, kills, seed, name, volume, zoom, spawn,
-## and for automated runs: autopilot, selftest, no-grab, sound, shots, shot-every,
-## quit-after, perf.
+## host, port, bind, upnp, tunnel, join,
+## and for automated runs: autopilot, selftest, tour, no-grab, sound, shots, shot-every,
+## quit-after, perf, netlog.
 var options: Dictionary = {}
 
+var mode: Mode = Mode.SOLO
 var sim: GameSim
 var view: GameView
 var hud: Hud
 var audio: AudioDirector
 var local_id: int = 1
 var paused: bool = false
+## Codes other people can join this game with, best first: [label, code].
+var join_codes: Array = []
 
+var _tuning: Tuning
+var _weapons: WeaponDB
 var _local_input := LocalInput.new()
 var _bots: Dictionary = {}  # id -> BotBrain
 var _autopilot: BotBrain = null
+var _autopilot_skill: float = 0.9
 var _inputs: Dictionary = {}
+var _idle := InputFrame.new()
+var _link: EnetLink
+var _server: NetServer
+var _client: NetClient
+var _upnp: UpnpPort
+var _port: int = NetProto.DEFAULT_PORT
+var _tunnel_code: String = ""
+var _server_peer: int = 0
+var _wait_ticks: int = 0
+var _status: Label
+var _target_text: String = ""
+var _over: bool = false
+var _netlog: bool = false
 var _shots_dir: String = ""
 var _shot_every: int = 90
 var _quit_after: int = 0
+var _ticks_run: int = 0
 var _grab_mouse: bool = true
 var _auto_pause: bool = true
 var _perf: bool = false
@@ -43,30 +79,185 @@ var _tick_count: int = 0
 
 func _ready() -> void:
 	Controls.register_defaults()
-	var tuning := Tuning.load_file("res://data/tuning.json")
-	var weapons := WeaponDB.load_file("res://data/weapons.json")
-	var world := MapLoader.load_map(str(options.get("map", "burrow")))
-	if world == null:
-		push_error("Could not load the map; quitting.")
-		get_tree().quit(1)
-		return
-	Engine.physics_ticks_per_second = tuning.tick_rate
+	_tuning = Tuning.load_file("res://data/tuning.json")
+	_weapons = WeaponDB.load_file("res://data/weapons.json")
+	Engine.physics_ticks_per_second = _tuning.tick_rate
 
+	# Automated runs must never take the mouse away from whoever is at the PC,
+	# and must not play sound at them either (pass --sound to hear one anyway).
+	var automated := options.has("autopilot") or options.has("selftest") or options.has("tour") \
+			or options.has("no-grab") or options.has("shots")
+	_grab_mouse = not automated
+	_auto_pause = not automated
+	AudioServer.set_bus_mute(0, automated and not options.has("sound"))
+	AudioServer.set_bus_volume_db(0, linear_to_db(clampf(float(options.get("volume", 0.5)), 0.0, 1.0)))
+	_perf = options.has("perf")
+	_netlog = options.has("netlog")
+	_shots_dir = str(options.get("shots", ""))
+	_shot_every = int(options.get("shot-every", 90))
+	_quit_after = int(options.get("quit-after", 0))
+	if _shots_dir != "":
+		DirAccess.make_dir_recursive_absolute(_shots_dir)
+	if options.has("autopilot"):
+		_autopilot_skill = 0.9 if str(options["autopilot"]) == "true" else clampf(float(options["autopilot"]), 0.0, 1.0)
+
+	if options.has("join"):
+		mode = Mode.CLIENT
+		_start_client()
+		return
+
+	var map_id := str(options.get("map", "burrow"))
+	var world := MapLoader.load_map(map_id)
+	if world == null:
+		_end("The map '%s' could not be loaded." % map_id)
+		return
 	var match_seed := int(options.get("seed", Time.get_ticks_usec()))
-	sim = GameSim.new(tuning, weapons, world, match_seed)
+	sim = GameSim.new(_tuning, _weapons, world, match_seed)
 	if options.has("kills"):
 		sim.kill_limit = maxi(0, int(options["kills"]))
-	var me := sim.add_player(local_id, str(options.get("name", "You")))
+	var me := sim.add_player(local_id, _player_name())
 	if options.has("spawn"):
 		# A fixed starting point, for automated runs that need a known place.
 		var index := clampi(int(options["spawn"]), 0, world.spawns.size() - 1)
-		me.pos = world.spawns[index] - Vector2(0.0, tuning.body_half_h)
+		me.pos = world.spawns[index] - Vector2(0.0, _tuning.body_half_h)
 	var bot_count := clampi(int(options.get("bots", world.suggested_bots)), 0, BOT_NAMES.size())
 	for i in bot_count:
 		var id := local_id + 1 + i
 		sim.add_player(id, BOT_NAMES[i], true)
 		_bots[id] = BotBrain.new(id, float(options.get("skill", 0.45)))
 
+	if options.has("host"):
+		mode = Mode.HOST
+		if not _start_host(map_id):
+			return
+	_start_presentation()
+
+
+func _player_name() -> String:
+	var n := str(options.get("name", "")).strip_edges().substr(0, 16)
+	return n if n != "" else "You"
+
+
+# --- Hosting and joining ---------------------------------------------------------
+
+func _start_host(map_id: String) -> bool:
+	_port = clampi(int(options.get("port", NetProto.DEFAULT_PORT)), 1024, 65535)
+	_link = EnetLink.new()
+	var err := _link.host(_port, str(options.get("bind", "*")))
+	if err != OK:
+		_end("Could not open port %d for hosting (is another game already hosting on this PC?)." % _port)
+		return false
+	_server = NetServer.new()
+	_server.sim = sim
+	_server.map_id = map_id
+	_server.bots = _bots
+	_server.send = _link.send
+	_server.drop = _link.drop
+	if options.has("upnp"):
+		_upnp = UpnpPort.new()
+		_upnp.open(_port)
+	_refresh_codes()
+	return true
+
+
+## Works out the codes to show: one per way in that we know about.
+func _refresh_codes() -> void:
+	join_codes.clear()
+	if _upnp != null and _upnp.state == UpnpPort.State.OPEN:
+		join_codes.append(["Internet", JoinCode.encode(_upnp.public_ip, _port)])
+	if _tunnel_code == "":
+		# Looked up once: a tunnel's public name turned into a code people can type.
+		var tunnel := str(options.get("tunnel", "")).strip_edges()
+		var t := JoinCode.parse_target(tunnel) if tunnel != "" else {"ok": false}
+		_tunnel_code = "-"
+		if t["ok"]:
+			var ip: String = t["host"]
+			if not ip.is_valid_ip_address():
+				ip = IP.resolve_hostname(ip, IP.TYPE_IPV4)
+			var code := JoinCode.encode(ip, t["port"]) if ip != "" else ""
+			_tunnel_code = code if code != "" else tunnel
+	if _tunnel_code != "-":
+		join_codes.append(["Tunnel", _tunnel_code])
+	for a in JoinCode.local_addresses().slice(0, 2):
+		join_codes.append(["Same network", JoinCode.encode(a, _port)])
+	if hud != null:
+		hud.net_lines = _net_lines()
+
+
+func _net_lines() -> Array[String]:
+	var lines: Array[String] = []
+	if mode == Mode.HOST:
+		for row: Array in join_codes:
+			lines.append("%s code   %s" % [row[0], row[1]])
+		if _upnp != null:
+			match _upnp.state:
+				UpnpPort.State.WORKING:
+					lines.append("Asking the router to open port %d..." % _port)
+				UpnpPort.State.FAILED:
+					lines.append(_upnp.problem)
+		lines.append("%d joined      C  copy the first code" % _server.player_count())
+	elif mode == Mode.CLIENT and _link != null:
+		lines.append("Joined %s      ping %d ms" % [_target_text, int(_link.ping_ms(_server_peer))])
+	return lines
+
+
+func _start_client() -> void:
+	_target_text = str(options["join"]).strip_edges()
+	var target := JoinCode.parse_target(_target_text)
+	if not target["ok"]:
+		_end(target["error"])
+		return
+	_client = NetClient.new(_tuning, _weapons)
+	_client.player_name = _player_name() if options.has("name") else "Player"
+	_link = EnetLink.new()
+	var err := _link.join(target["host"], target["port"])
+	if err != OK:
+		_end("Could not find '%s'." % target["host"] if err == ERR_CANT_RESOLVE else "Could not start a connection.")
+		return
+	_client.send = func(bytes: PackedByteArray, reliable: bool) -> void:
+		_link.send(_server_peer, bytes, reliable)
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	_status = Label.new()
+	_status.text = "Joining %s ..." % _target_text
+	_status.add_theme_font_size_override("font_size", 34)
+	_status.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_status.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	layer.add_child(_status)
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
+## Ends the session. With a menu to go back to, hands over to it; when the
+## game was started straight into a session from the command line, exits.
+func _end(message: String) -> void:
+	if _over:
+		return
+	_over = true
+	_close_net()
+	if message != "":
+		print("session ended: " + message)
+	if ended.get_connections().is_empty():
+		get_tree().quit(0 if message == "" else 1)
+	else:
+		ended.emit.call_deferred(message)
+
+
+func _close_net() -> void:
+	if _upnp != null:
+		_upnp.close()
+		_upnp = null
+	if _link != null:
+		_link.close()
+		_link = null
+
+
+# --- Presentation ----------------------------------------------------------------
+
+func _start_presentation() -> void:
+	if _status != null:
+		_status.get_parent().queue_free()
+		_status = null
 	view = GameView.new()
 	view.name = "World"
 	add_child(view)
@@ -82,10 +273,12 @@ func _ready() -> void:
 	hud.sim = sim
 	hud.view = view
 	hud.local_id = local_id
+	hud.networked = mode != Mode.SOLO
+	hud.net_lines = _net_lines()
 	hud_layer.add_child(hud)
 
 	if options.has("autopilot"):
-		_autopilot = BotBrain.new(local_id, 0.9)
+		_autopilot = BotBrain.new(local_id, _autopilot_skill)
 		view.aim_override_active = true
 	if options.has("tour"):
 		var tour := ToyTour.new()
@@ -95,13 +288,6 @@ func _ready() -> void:
 		var test := SelfTest.new()
 		test.game = self
 		add_child(test)
-	# Automated runs must never take the mouse away from whoever is at the PC,
-	# and must not play sound at them either (pass --sound to hear one anyway).
-	var automated := _autopilot != null or options.has("selftest") or options.has("tour") or options.has("no-grab") or options.has("shots")
-	_grab_mouse = not automated
-	_auto_pause = not automated
-	AudioServer.set_bus_mute(0, automated and not options.has("sound"))
-	AudioServer.set_bus_volume_db(0, linear_to_db(clampf(float(options.get("volume", 0.5)), 0.0, 1.0)))
 
 	audio = AudioDirector.new()
 	audio.sim = sim
@@ -109,46 +295,140 @@ func _ready() -> void:
 	audio.local_id = local_id
 	add_child(audio)
 
-	_perf = options.has("perf")
 	if _perf:
 		RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
-	_shots_dir = str(options.get("shots", ""))
-	_shot_every = int(options.get("shot-every", 90))
-	_quit_after = int(options.get("quit-after", 0))
-	if _shots_dir != "":
-		DirAccess.make_dir_recursive_absolute(_shots_dir)
 	_apply_mouse_mode()
 	view.on_tick()
 
 
 func _physics_process(_delta: float) -> void:
-	if paused or sim == null:
+	if _over:
 		return
-	var tick_started := Time.get_ticks_usec()
-	var me: PlayerState = sim.players[local_id]
-	_inputs.clear()
+	if mode == Mode.CLIENT:
+		_client_tick()
+	elif sim != null and (mode == Mode.HOST or not paused):
+		_local_tick()
+	_ticks_run += 1
+	if _quit_after > 0 and _ticks_run >= _quit_after:
+		if _perf:
+			_print_perf()
+		if _netlog:
+			_print_netlog("final")
+		_close_net()
+		get_tree().quit()
+
+
+## The local player's input for this tick. Idle while the pause screen is up
+## in a network game, where the match itself carries on.
+func _sample(me: PlayerState) -> InputFrame:
+	if paused:
+		_idle.clear()
+		_idle.aim_angle = me.aim_angle
+		return _idle
 	if _autopilot != null:
 		var frame := _autopilot.think(sim, me)
 		view.aim_override = me.shoulder() + Vector2.from_angle(frame.aim_angle) * 380.0
-		_inputs[local_id] = frame
-	else:
-		_inputs[local_id] = _local_input.sample(me, view.aim_point())
+		return frame
+	return _local_input.sample(me, view.aim_point())
+
+
+func _local_tick() -> void:
+	var tick_started := Time.get_ticks_usec()
+	if mode == Mode.HOST:
+		for ev: Array in _link.poll():
+			match ev[0]:
+				EnetLink.CLOSED:
+					_server.peer_left(ev[1])
+				EnetLink.PACKET:
+					_server.packet(ev[1], ev[2])
+		if _upnp != null and _upnp.state != UpnpPort.State.WORKING and sim.tick % 30 == 0:
+			_refresh_codes()
+	_inputs.clear()
+	_inputs[local_id] = _sample(sim.players[local_id])
 	for id: int in _bots:
 		_inputs[id] = _bots[id].think(sim, sim.players[id])
 
-	sim.step(_inputs)
-	view.on_tick()
-	hud.on_tick()
-	audio.on_tick()
+	if mode == Mode.HOST:
+		_server.step(_inputs)
+		if sim.tick % 30 == 0:
+			hud.net_lines = _net_lines()
+	else:
+		sim.step(_inputs)
+	_present()
 	_tick_usec_total += Time.get_ticks_usec() - tick_started
 	_tick_count += 1
 
+
+func _client_tick() -> void:
+	for ev: Array in _link.poll():
+		match ev[0]:
+			EnetLink.OPENED:
+				_server_peer = ev[1]
+				_client.connected()
+			EnetLink.CLOSED:
+				_end("The host ended the game." if view != null else "Nobody answered at %s. Check the code, and that the host has let the game through their firewall." % _target_text)
+				return
+			EnetLink.PACKET:
+				_client.packet(ev[2])
+	if _client.state == NetClient.State.REFUSED:
+		_end(_client.refusal)
+		return
+
+	if view == null:
+		# Still getting in: no simulation of our own to show yet.
+		_wait_ticks += 1
+		_client.tick(_idle)
+		if _client.state == NetClient.State.PLAYING:
+			sim = _client.sim
+			local_id = _client.my_id
+			_start_presentation()
+		elif _wait_ticks > CONNECT_TICKS:
+			_end("Nobody answered at %s. Check the code, and that the host has let the game through their firewall." % _target_text)
+		return
+	if _client.silent_ticks > SILENCE_TICKS:
+		_end("The connection to the host was lost.")
+		return
+
+	var tick_started := Time.get_ticks_usec()
+	for n in _client.ticks_to_run():
+		if not sim.players.has(local_id):
+			_end("The host removed you from the game.")
+			return
+		_client.tick(_sample(sim.players[local_id]))
+		# Where a snapshot moved someone, let their figure glide there instead of jumping.
+		for id: int in _client.corrections:
+			var pv: PlayerView = view.player_views.get(id)
+			if pv != null:
+				pv.net_offset += _client.corrections[id]
+		_client.corrections.clear()
+		_present()
+	if sim.tick % 30 == 0:
+		hud.net_lines = _net_lines()
+	_tick_usec_total += Time.get_ticks_usec() - tick_started
+	_tick_count += 1
+
+
+func _present() -> void:
+	view.on_tick()
+	hud.on_tick()
+	audio.on_tick()
 	if _shots_dir != "" and sim.tick % _shot_every == 0:
 		_save_shot(sim.tick)
-	if _quit_after > 0 and sim.tick >= _quit_after:
-		if _perf:
-			_print_perf()
-		get_tree().quit()
+	if _netlog and sim.tick % 600 == 0:
+		_print_netlog("tick %d" % sim.tick)
+
+
+## One line per player, for comparing what a host and its clients each believe.
+func _print_netlog(label: String) -> void:
+	var rows: Array[String] = []
+	for id in sim.order:
+		var p: PlayerState = sim.players[id]
+		rows.append("%d:%s %d/%d" % [id, p.name, p.kills, p.deaths])
+	var extra := ""
+	if _client != null:
+		extra = "  snapshots %d, worst self-correction %.1f px, ping %d ms" % [
+			_client.snapshots_seen, _client.worst_self_correction, int(_link.ping_ms(_server_peer)) if _link != null else 0]
+	print("netlog %s %s me=%d  [%s]%s" % [Mode.keys()[mode], label, local_id, ", ".join(rows), extra])
 
 
 func _process(_delta: float) -> void:
@@ -174,6 +454,10 @@ func _process(_delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if hud == null:
+		if event.is_action_pressed(&"pause"):
+			_end("")  # Esc while still joining: give up
+		return
 	if event.is_action_pressed(&"pause"):
 		paused = not paused
 		_apply_mouse_mode()
@@ -182,20 +466,31 @@ func _unhandled_input(event: InputEvent) -> void:
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
 	elif event.is_action_pressed(&"debug_overlay"):
 		hud.show_debug = not hud.show_debug
-	elif paused and event is InputEventKey and event.pressed and event.physical_keycode == KEY_Q:
-		get_tree().quit()
+	elif paused and event is InputEventKey and event.pressed and not event.echo:
+		match event.physical_keycode:
+			KEY_Q:
+				_close_net()
+				get_tree().quit()
+			KEY_M:
+				_end("")
+			KEY_C:
+				if not join_codes.is_empty():
+					DisplayServer.clipboard_set(join_codes[0][1])
+					hud.net_note = "Copied %s" % join_codes[0][1]
 	elif not paused and sim != null and _autopilot == null:
 		# Weapon selection arrives as events (a wheel notch lasts less than a tick).
 		_local_input.handle_event(event, sim.players.get(local_id))
 
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and sim != null and _auto_pause and not paused:
+	# A network game does not stop because one window lost focus.
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and hud != null and _auto_pause and not paused and mode == Mode.SOLO:
 		paused = true
 		_apply_mouse_mode()
 
 
 func _exit_tree() -> void:
+	_close_net()
 	Shapes.release()
 
 

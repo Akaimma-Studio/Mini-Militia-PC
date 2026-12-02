@@ -27,6 +27,13 @@ var show_scores: bool = false
 ## Crosshair position in viewport coordinates.
 var crosshair: Vector2 = Vector2.ZERO
 var show_crosshair: bool = true
+## True when other people are (or can be) in this game: the pause screen then
+## says the match carries on, and offers the way back to the menu.
+var networked: bool = false
+## Join codes for a host, connection details for a client. Shown on the pause screen.
+var net_lines: Array[String] = []
+## A short confirmation under those lines ("Copied ...").
+var net_note: String = ""
 
 var _feed: Array[Dictionary] = []
 var _font: Font
@@ -93,6 +100,17 @@ func on_tick() -> void:
 			&"match_start":
 				_show_banner("FIGHT!", TEXT, 1.6)
 				_feed.clear()
+			&"joined":
+				_note("%s joined" % e["name"])
+			&"left":
+				_note("%s left" % e["name"])
+
+
+## A plain line in the feed, for comings and goings.
+func _note(text: String) -> void:
+	_feed.push_front({"note": text, "age": 0.0})
+	if _feed.size() > 6:
+		_feed.pop_back()
 
 
 func _show_banner(text: String, color: Color, seconds: float) -> void:
@@ -187,9 +205,18 @@ func _draw() -> void:
 		_draw_debug(me)
 	if paused:
 		draw_rect(Rect2(0, 0, w, h), Color(0.04, 0.05, 0.1, 0.62))
-		_text(Vector2(w * 0.5, h * 0.2), "PAUSED", 84, TEXT, 0)
-		_text(Vector2(w * 0.5, h * 0.2 + 52.0), "Esc  resume          Q  quit to desktop", 24, DIM, 0)
+		_text(Vector2(w * 0.5, h * 0.2), "MENU" if networked else "PAUSED", 84, TEXT, 0)
+		_text(Vector2(w * 0.5, h * 0.2 + 52.0), "Esc  resume          M  main menu          Q  quit to desktop", 24, DIM, 0)
 		var y := h * 0.2 + 130.0
+		if networked:
+			_text(Vector2(w * 0.5, y - 36.0), "The match carries on while this is open.", 20, DIM, 0)
+			for line in net_lines:
+				_text(Vector2(w * 0.5, y + 8.0), line, 28, GOLD, 0)
+				y += 40.0
+			if net_note != "":
+				_text(Vector2(w * 0.5, y + 8.0), net_note, 22, TEXT, 0)
+				y += 36.0
+			y += 30.0
 		for row: Array in Controls.HELP:
 			_text(Vector2(w * 0.5 - 24.0, y), row[0], 24, AMMO, 1)
 			_text(Vector2(w * 0.5 + 24.0, y), row[1], 24, TEXT)
@@ -384,6 +411,10 @@ func _draw_feed(w: float) -> void:
 	for item in _feed:
 		var age: float = item["age"]
 		var a := clampf(6.0 - age, 0.0, 1.0)
+		if item.has("note"):
+			_text(Vector2(w - MARGIN, y), item["note"], 20, Color(DIM, a), 1)
+			y += 32.0
+			continue
 		var killer: PlayerState = item["killer"]
 		var victim: PlayerState = item["victim"]
 		var x := w - MARGIN

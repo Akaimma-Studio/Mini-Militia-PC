@@ -31,6 +31,9 @@ var is_local: bool = false
 ## Simulation positions of the last two ticks; drawing interpolates between them.
 var prev_pos: Vector2
 var cur_pos: Vector2
+## In a network game: how far the figure is drawn from where the simulation
+## now says it is, after a correction moved it. Eases to zero.
+var net_offset: Vector2 = Vector2.ZERO
 var render_pos: Vector2
 
 ## Aim used for drawing. The local player gets the live mouse angle every frame.
@@ -62,6 +65,7 @@ func _ready() -> void:
 
 
 func snap() -> void:
+	net_offset = Vector2.ZERO
 	prev_pos = state.pos
 	cur_pos = state.pos
 	render_pos = state.pos
@@ -70,7 +74,8 @@ func snap() -> void:
 
 func on_tick() -> void:
 	prev_pos = cur_pos
-	cur_pos = state.pos
+	net_offset = net_offset * 0.82 if net_offset.length_squared() > 0.04 else Vector2.ZERO
+	cur_pos = state.pos + net_offset
 	if prev_pos.distance_squared_to(cur_pos) > 250.0 * 250.0:
 		prev_pos = cur_pos  # teleport (respawn): do not smear across the map
 
