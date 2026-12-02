@@ -42,6 +42,12 @@ const ATTEMPTS: Array = [
 ]
 ## Index of the first attempt that does not use short-lived packets.
 const FIRST_PLAIN_ATTEMPT := 6
+## When the host can also be reached through a relay, how many direct
+## attempts are made before using it. A direct link is quicker to play on,
+## but not worth half a minute of waiting when a sure way is at hand.
+const DIRECT_TRIES_BEFORE_RELAY := 2
+## How long to wait for the relay to connect us, in milliseconds.
+const RELAY_WAIT_MSEC := 12000
 ## How long one attempt is given.
 const ATTEMPT_MSEC := 2500
 ## At the start of each attempt, how long the joiner listens on its port for the host's packets.
@@ -56,7 +62,8 @@ const SILENCE_TICKS := 6 * 60
 ## host, lobby, port, bind, upnp, tunnel, join, meet (use the meeting point even when bound to
 ## this PC only), room (a fixed game code), announce (joining while bound to this PC only: a
 ## stand-in public address to announce, so the note really travels), fail-tries (joining by
-## code: make this many attempts fail first), public-only (joining by code: ignore the host's
+## code: make this many attempts fail first), relay (address of a relay to use instead of the
+## one in data/relay.json), no-relay, relay-only (joining: skip the direct attempts), public-only (joining by code: ignore the host's
 ## local addresses), try-from and tries (joining by code: which attempts to make),
 ## and for automated runs: autopilot, selftest, tour, no-grab, sound, shots, shot-every,
 ## quit-after, perf, netlog, pause-at, leave-at, start-when (host: press Start once this many
@@ -87,6 +94,13 @@ var _server: NetServer
 var _client: NetClient
 var _upnp: UpnpPort
 var _board: NtfyBoard
+## The connection through the relay, for players who cannot be linked directly.
+## A host keeps one open beside its own port; a joiner opens one as a fallback.
+var _relay: RelayLink
+var _relay_url: String = ""
+## Joining: true once the relay is the way in.
+var _via_relay: bool = false
+var _relay_skip: bool = false
 var _last_board: NtfyBoard
 var _host_meet: HostMeet
 var _join_meet: JoinMeet
@@ -241,10 +255,16 @@ func _start_host(map_id: String) -> bool:
 	_server.map_id = map_id
 	_server.bots = _bots
 	_server.send = func(peer: int, bytes: PackedByteArray, reliable: bool) -> void:
-		if _link != null:
+		if peer >= RelayLink.PEER_BASE:
+			if _relay != null:
+				_relay.send(peer, bytes, reliable)
+		elif _link != null:
 			_link.send(peer, bytes, reliable)
 	_server.drop = func(peer: int) -> void:
-		if _link != null:
+		if peer >= RelayLink.PEER_BASE:
+			if _relay != null:
+				_relay.drop(peer)
+		elif _link != null:
 			_link.drop(peer)
 	if _uses_meeting_point() and not _loopback_only():
 		# The public address of the game port has to be looked up before the game
@@ -303,10 +323,31 @@ func _start_host_meet(public: Dictionary) -> void:
 	var nat := "unknown"
 	if _stun != null and _stun.ok:
 		nat = "changes" if _stun.changes_port else "ok"
+	var code := RoomCode.clean(str(options.get("room", "")))
+	if code == "":
+		code = RoomCode.make()
+	# Also sit on the relay, so anyone whose connection cannot be linked
+	# directly to ours can still get in.
+	_relay_url = _configured_relay()
+	if _relay_url != "":
+		_relay = RelayLink.new()
+		_relay.host(_relay_url, RoomCode.topic(code, "relay"))
 	_host_meet = HostMeet.new()
-	_host_meet.start(_board, public, local, RoomCode.clean(str(options.get("room", ""))), nat)
+	_host_meet.start(_board, public, local, code, nat, _relay_url)
 	# Closing the window should still say goodbye first (see _quit).
 	get_tree().auto_accept_quit = false
+
+
+## The relay to use: --relay=URL, else the one named in data/relay.json, else none.
+func _configured_relay() -> String:
+	if options.has("no-relay"):
+		return ""
+	if options.has("relay"):
+		return str(options["relay"]).strip_edges()
+	var data: Variant = JsonUtil.read("res://data/relay.json")
+	if data is Dictionary:
+		return str(data.get("url", "")).strip_edges()
+	return ""
 
 
 ## The host's share of meeting up: aim packets at joiners who have announced
@@ -397,6 +438,8 @@ func _net_lines() -> Array[String]:
 		lines.append("Joined %s      ping %d ms" % [_target_text, int(_link.ping_ms(_server_peer))])
 		if _netlog:
 			lines.append("connected to " + _link.peer_address(_server_peer))
+	elif mode == Mode.CLIENT and _via_relay:
+		lines.append("Joined %s      through the relay" % _target_text)
 	return lines
 
 
@@ -409,7 +452,16 @@ func _start_client() -> void:
 	_client = NetClient.new(_tuning, _weapons)
 	_client.player_name = _player_name() if options.has("name") else "Player"
 	_client.send = func(bytes: PackedByteArray, reliable: bool) -> void:
-		if _link != null:
+		if _via_relay:
+			# Through the relay every packet is counted against a daily allowance,
+			# so inputs go every other tick; each already carries the last eight.
+			if not reliable:
+				_relay_skip = not _relay_skip
+				if _relay_skip:
+					return
+			if _relay != null:
+				_relay.send(_server_peer, bytes, reliable)
+		elif _link != null:
 			_link.send(_server_peer, bytes, reliable)
 	var layer := CanvasLayer.new()
 	add_child(layer)
@@ -477,6 +529,9 @@ func _join_tick() -> void:
 				_attempt = _first_attempt
 				_attempt_phase = 0
 				_join_stage = 3
+				# Nothing to try directly (or told not to): straight to the relay.
+				if _join_meet.relay_url != "" and (options.has("relay-only") or _join_meet.candidates.is_empty()):
+					_start_relay_join()
 		3:
 			_attempt_tick()
 
@@ -685,7 +740,15 @@ func _log_try(linked: bool) -> void:
 
 func _next_attempt() -> bool:
 	_log_try(false)
-	if _room == "" or _attempt >= _last_attempt:
+	if _room == "" or _via_relay:
+		return false
+	# With a relay at hand, a couple of direct attempts are enough.
+	var use_relay := _join_meet != null and _join_meet.relay_url != "" and not options.has("no-relay") \
+			and (_attempt - _first_attempt + 1 >= DIRECT_TRIES_BEFORE_RELAY or _attempt >= _last_attempt)
+	if use_relay:
+		_start_relay_join()
+		return true
+	if _attempt >= _last_attempt:
 		return false
 	_attempt += 1
 	_attempt_phase = 0
@@ -697,6 +760,23 @@ func _next_attempt() -> bool:
 		_link.close()
 		_link = null
 	return true
+
+
+## Gives up on a direct link and goes through the relay instead.
+func _start_relay_join() -> void:
+	if _ear != null:
+		_ear.close()
+		_ear = null
+	if _link != null:
+		_link.close()
+		_link = null
+	_via_relay = true
+	_relay = RelayLink.new()
+	_relay.join(_join_meet.relay_url, RoomCode.topic(_room, "relay"))
+	_status.text = "Found game %s. Connecting through the relay ..." % _target_text
+	_attempt_deadline = Time.get_ticks_msec() + RELAY_WAIT_MSEC
+	_join_stage = 4
+	print("join: no direct link; going through the relay")
 
 
 # --- The lobby -------------------------------------------------------------------
@@ -863,6 +943,9 @@ func _close_net() -> void:
 	if _upnp != null:
 		_upnp.close()
 		_upnp = null
+	if _relay != null:
+		_relay.close()
+		_relay = null
 	if _link != null:
 		_link.close()
 		_link = null
@@ -961,6 +1044,13 @@ func _local_tick() -> void:
 		_host_meet_tick()
 		if _over:
 			return
+		if _relay != null:
+			for ev: Array in _relay.poll(1.0 / _tuning.tick_rate):
+				match ev[0]:
+					RelayLink.CLOSED:
+						_server.peer_left(ev[1])
+					RelayLink.PACKET:
+						_server.packet(ev[1], ev[2])
 		if _link != null:
 			for ev: Array in _link.poll():
 				match ev[0]:
@@ -1016,13 +1106,15 @@ func _client_tick() -> void:
 		_join_meet.tick()
 		var now := Time.get_ticks_msec()
 		var far: Array = _join_meet.host_public
-		if now < _punch_until and not far.is_empty() and not _loopback_only():
+		if not _via_relay and now < _punch_until and not far.is_empty() and not _loopback_only():
 			_link.punch(far[0], far[1])
 		if now > _attempt_deadline:
-			if not _next_attempt():
+			if _via_relay:
+				_end("Found game %s, but the relay did not connect you in time. %s" % [_target_text, _relay.problem])
+			elif not _next_attempt():
 				_end(_no_answer())
 			return
-	for ev: Array in _link.poll():
+	for ev: Array in (_relay.poll(1.0 / _tuning.tick_rate) if _via_relay else _link.poll()):
 		match ev[0]:
 			EnetLink.OPENED:
 				_server_peer = ev[1]
@@ -1030,12 +1122,17 @@ func _client_tick() -> void:
 				_client.connected()
 				if _join_meet != null:
 					_join_meet.close()
-				_log_try(true)
+				if _via_relay:
+					print("join: linked through the relay")
+				else:
+					_log_try(true)
 			EnetLink.CLOSED:
 				if view != null:
 					_end("The host ended the game.")
 				elif _was_in_lobby:
 					_end("The host closed the lobby.")
+				elif _via_relay:
+					_end("Found game %s, but could not get in through the relay. %s" % [_target_text, _relay.problem])
 				elif not _next_attempt():
 					_end(_no_answer())
 				return
@@ -1140,7 +1237,9 @@ func _print_netlog(label: String) -> void:
 			("" if _host_meet.problem == "" else " (" + _host_meet.problem + ")")]
 	if _stun != null and mode == Mode.HOST:
 		meet += "  address lookup: ok=%s changes_port=%s" % [_stun.ok, _stun.changes_port]
-	if mode == Mode.CLIENT and _link != null and _server_peer != 0:
+	if mode == Mode.CLIENT and _via_relay and _server_peer != 0:
+		meet = "  connected through the relay"
+	elif mode == Mode.CLIENT and _link != null and _server_peer != 0:
 		var at := _link.peer_address(_server_peer)
 		meet = "  connected to %s" % ("this PC" if at.begins_with("127.") else ("a local address" if at.begins_with("192.168.") or at.begins_with("10.") or at.begins_with("172.") else "a public address"))
 	if view == null:

@@ -1,0 +1,16 @@
+# The Jetbrawl relay, a Cloudflare Worker with one Durable Object class.
+# Deploy from this folder:   npx wrangler login    (once)    then    npx wrangler deploy
+# The address it prints (https://jetbrawl-relay.<your-subdomain>.workers.dev) goes into
+# data/relay.json as  wss://jetbrawl-relay.<your-subdomain>.workers.dev
+name = "jetbrawl-relay"
+main = "src/index.js"
+compatibility_date = "2025-06-01"
+
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "Room"
+
+# Durable Objects on the free plan must use the SQLite storage backend.
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room"]

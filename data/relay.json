@@ -1,0 +1,4 @@
+{
+  "_comment": "Address of the relay that carries the game for players who cannot be linked directly, for example wss://jetbrawl-relay.example.workers.dev . Empty means no relay.",
+  "url": ""
+}

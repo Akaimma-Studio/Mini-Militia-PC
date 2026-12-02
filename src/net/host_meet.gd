@@ -42,10 +42,13 @@ var _listening: bool = false
 ## public port for everyone, so it can be reached), "changes" (a different
 ## port per destination, so it cannot) or "unknown". A joiner that fails to
 ## get in uses it to say which side is the obstacle.
-func start(board: Object, public: Dictionary, local: Array, p_code: String = "", nat: String = "unknown") -> void:
+## `relay` is the address of a relay this game is also reachable through, or "".
+func start(board: Object, public: Dictionary, local: Array, p_code: String = "", nat: String = "unknown", relay: String = "") -> void:
 	_board = board
 	code = p_code if p_code != "" else RoomCode.make()
 	_note = {"jb": 1, "lan": local, "nat": nat}
+	if relay != "":
+		_note["relay"] = relay
 	if not public.is_empty():
 		_note["pub"] = [public["ip"], public["port"]]
 	_board.listen(RoomCode.topic(code, "join"))

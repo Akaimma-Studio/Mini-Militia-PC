@@ -27,6 +27,8 @@ var host_public: Array = []
 var host_nat: String = "unknown"
 ## True when the host's public address is the same as ours.
 var same_address: bool = false
+## The relay the host can also be reached through, or "" if it has none.
+var relay_url: String = ""
 ## True once the note written by the latest announce() has come back to us on
 ## the board, which is the moment the host sees it too.
 var echoed: bool = false
@@ -101,13 +103,17 @@ func _answer(text: String, reached: bool) -> void:
 	var same_place: bool = not host_public.is_empty() and not _mine.is_empty() and host_public[0] == _mine["ip"]
 	same_address = same_place
 	host_nat = str(note.get("nat", "unknown"))
+	# Only a secure address is taken (or one on this PC, which the tests use).
+	var relay := str(note.get("relay", ""))
+	if relay.begins_with("wss://") or relay.begins_with("ws://127.0.0.1:"):
+		relay_url = relay
 	if host_public.is_empty() or same_place or _mine.is_empty():
 		candidates = local.duplicate()
 		if not host_public.is_empty():
 			candidates.append(host_public)
 	else:
 		candidates = [host_public]
-	if candidates.is_empty():
+	if candidates.is_empty() and relay_url == "":
 		_fail("The host's game did not say where it can be reached.")
 		return
 	state = State.FOUND
