@@ -30,6 +30,8 @@ var _cur_plat: Array[Vector2] = []
 var _pad_flash := PackedFloat32Array()
 var _ring_flash := PackedFloat32Array()
 var _door_flash := PackedFloat32Array()
+var _ship_face: Dictionary = {}  # platform index -> 1.0 or -1.0, the way the airship last moved
+var _ship_lean: Dictionary = {}  # platform index -> how far the envelope trails behind, px
 
 
 func setup(p_sim: GameSim) -> void:
@@ -86,6 +88,17 @@ func _draw() -> void:
 func _box(r: Rect2, col: Color) -> void:
 	Shapes.rect(self, r.grow(2.5), OUTLINE)
 	Shapes.rect(self, r, col)
+
+
+## A hard-edged oval. Shapes.ellipse stretches a small soft disc, which goes
+## blurry at the size of an airship; this draws the outline itself.
+func _oval(centre: Vector2, rx: float, ry: float, col: Color) -> void:
+	var pts := PackedVector2Array()
+	pts.resize(64)
+	for i in 64:
+		var a := TAU * i / 64.0
+		pts[i] = centre + Vector2(cos(a) * rx, sin(a) * ry)
+	draw_colored_polygon(pts, col)
 
 
 func _line(a: Vector2, b: Vector2, width: float, col: Color) -> void:
@@ -246,28 +259,104 @@ func _draw_solid() -> void:
 			Shapes.rect(self, Rect2(at.x - 8.0, at.y + 14.0, 16.0, 4.0), OUTLINE)
 
 
-## A wooden deck slung under a striped balloon. Only the deck is solid.
+## An airship: a wooden deck slung under a striped envelope with tail fins, a
+## keel, an engine with a spinning propeller and a lamp. Only the deck is solid.
+## The envelope trails a little behind the deck when the ship moves.
 func _draw_airship(r: Rect2, index: int) -> void:
+	const CREAM := Color("f6ecd4")
+	const RED := Color("d94f43")
+	const RED_DARK := Color("a8372f")
+	const WOOD := Color("7a5636")
+	const BRASS := Color("d6a54a")
+	var drift := _cur_plat[index].x - _prev_plat[index].x
+	if absf(drift) > 0.01:
+		_ship_face[index] = signf(drift)
+	var face: float = _ship_face.get(index, 1.0)
+	var lean: float = lerpf(_ship_lean.get(index, 0.0), clampf(-drift * 7.0, -16.0, 16.0), 0.04)
+	_ship_lean[index] = lean
 	var bob := sin(_time * 1.3 + index * 2.0) * 5.0
-	var top := Vector2(r.get_center().x, r.position.y - 170.0 + bob)
-	# Rigging
-	for dx: float in [-0.42, -0.15, 0.15, 0.42]:
-		_line(Vector2(r.get_center().x + r.size.x * dx, r.position.y), top + Vector2(r.size.x * dx * 0.8, 52.0), 2.5, OUTLINE)
-	# Envelope
-	Shapes.ellipse(self, top, r.size.x * 0.56 + 4.0, 74.0, OUTLINE)
-	Shapes.ellipse(self, top, r.size.x * 0.56, 70.0, Color("f4ead2"))
-	Shapes.ellipse(self, top, r.size.x * 0.36, 70.0, Color("e2574c"))
-	Shapes.ellipse(self, top, r.size.x * 0.16, 70.0, Color("f4ead2"))
-	Shapes.ellipse(self, top + Vector2(-r.size.x * 0.2, -26.0), r.size.x * 0.18, 16.0, Color(1, 1, 1, 0.35))
-	# Deck with a rail post at each end
+	var cx := r.get_center().x
+	var rx := r.size.x * 0.6
+	var ry := 78.0
+	var e := Vector2(cx + lean, r.position.y - 186.0 + bob)
+	var nose := e + Vector2(face * rx, 0.0)
+	var tail := e - Vector2(face * rx, 0.0)
+	var keel_y := e.y + ry + 2.0
+
+	# Tail fins, behind the envelope
+	for fin: Vector2 in [Vector2(-34.0, -58.0), Vector2(-46.0, 0.0), Vector2(-34.0, 58.0)]:
+		var a := tail + Vector2(face * 44.0, fin.y * 0.25)
+		var b := tail + Vector2(face * fin.x, fin.y)
+		_line(a, b, 30.0, OUTLINE)
+		_line(a, b, 24.0, RED_DARK)
+		_line(a.lerp(b, 0.55), b, 24.0, RED)
+
+	# Rigging from the keel down to the deck
+	for dx: float in [-0.44, -0.2, 0.2, 0.44]:
+		var foot := Vector2(cx + r.size.x * dx, r.position.y + 2.0)
+		var head := Vector2(e.x + r.size.x * dx * 0.78, keel_y)
+		_line(foot, head, 4.0, OUTLINE)
+		_line(foot, head, 1.6, Color("c9b48a"))
+
+	# Engine under the tail end of the keel, with a propeller that spins
+	var pod := Vector2(e.x - face * rx * 0.5, keel_y + 12.0)
+	Shapes.capsule(self, Transform2D.IDENTITY, pod - Vector2(face * 16.0, 0.0), pod + Vector2(face * 16.0, 0.0), 10.0, OUTLINE)
+	Shapes.capsule(self, Transform2D.IDENTITY, pod - Vector2(face * 16.0, 0.0), pod + Vector2(face * 16.0, 0.0), 7.5, Color("4b5563"))
+	var hub := pod - Vector2(face * 27.0, 0.0)
+	var blade := 26.0 * absf(sin(_time * 22.0 + index))
+	_line(hub - Vector2(0.0, 26.0), hub + Vector2(0.0, 26.0), 7.0, Color(0.1, 0.08, 0.12, 0.16))
+	_line(hub - Vector2(0.0, blade), hub + Vector2(0.0, blade), 5.0, OUTLINE)
+	Shapes.disc(self, hub, 4.5, BRASS)
+
+	# Envelope: panels that meet at the nose and tail, shaded underneath
+	_oval(e, rx + 4.0, ry + 4.0, OUTLINE)
+	_oval(e, rx, ry, CREAM)
+	_oval(e, rx, ry * 0.76, RED)
+	_oval(e, rx, ry * 0.5, CREAM)
+	_oval(e, rx, ry * 0.24, RED)
+	_oval(e, rx, ry * 0.035, RED_DARK)
+	Shapes.ellipse(self, e + Vector2(0.0, ry * 0.36), rx * 0.86, ry * 0.6, Color(0.16, 0.08, 0.2, 0.16))
+	Shapes.ellipse(self, e + Vector2(0.0, ry * 0.56), rx * 0.7, ry * 0.4, Color(0.16, 0.08, 0.2, 0.16))
+	Shapes.ellipse(self, e + Vector2(face * rx * 0.22, -ry * 0.5), rx * 0.42, ry * 0.2, Color(1, 1, 1, 0.3))
+	Shapes.ellipse(self, e + Vector2(face * rx * 0.36, -ry * 0.58), rx * 0.14, ry * 0.08, Color(1, 1, 1, 0.45))
+	# Seams across the panels
+	for sx: float in [-0.5, 0.0, 0.5]:
+		var h := ry * sqrt(1.0 - sx * sx)
+		_line(e + Vector2(rx * sx, -h), e + Vector2(rx * sx, h), 1.6, Color(OUTLINE, 0.22))
+	# Brass nose cone
+	Shapes.disc(self, nose - Vector2(face * 6.0, 0.0), 13.0, OUTLINE)
+	Shapes.disc(self, nose - Vector2(face * 6.0, 0.0), 10.0, BRASS)
+	Shapes.disc(self, nose - Vector2(face * 3.0, 3.0), 3.5, Color(1, 1, 1, 0.55))
+
+	# Keel along the belly, and a lamp swinging under it
+	var k0 := Vector2(e.x - rx * 0.5, keel_y)
+	var k1 := Vector2(e.x + rx * 0.5, keel_y)
+	Shapes.capsule(self, Transform2D.IDENTITY, k0, k1, 8.0, OUTLINE)
+	Shapes.capsule(self, Transform2D.IDENTITY, k0, k1, 5.5, WOOD)
+	_line(k0 + Vector2(6.0, -2.5), k1 + Vector2(-6.0, -2.5), 2.0, WOOD.lightened(0.25))
+	var lamp := Vector2(e.x + face * rx * 0.18 + sin(_time * 1.7 + index) * 3.0 - lean * 0.3, keel_y + 30.0)
+	_line(Vector2(e.x + face * rx * 0.18, keel_y + 4.0), lamp, 2.0, OUTLINE)
+	_box(Rect2(lamp.x - 6.0, lamp.y, 12.0, 15.0), LAMP)
+	Shapes.rect(self, Rect2(lamp.x - 8.0, lamp.y - 2.0, 16.0, 4.0), OUTLINE)
+
+	# Deck: planks, a curved hull below, and a sandbag at each end
+	for side: float in [-1.0, 1.0]:
+		var hang := Vector2(cx + side * (r.size.x * 0.5 - 16.0), r.end.y)
+		var bag := hang + Vector2(sin(_time * 1.9 + index + side) * 2.0, 20.0)
+		_line(hang, bag, 2.0, OUTLINE)
+		Shapes.ellipse(self, bag + Vector2(0.0, 7.0), 9.5, 11.5, OUTLINE)
+		Shapes.ellipse(self, bag + Vector2(0.0, 7.0), 7.0, 9.0, Color("c8ad7f"))
+	Shapes.ellipse(self, Vector2(cx, r.end.y + 9.0), r.size.x * 0.4, 11.0, OUTLINE)
+	Shapes.ellipse(self, Vector2(cx, r.end.y + 7.0), r.size.x * 0.385, 8.5, CRATE.darkened(0.38))
 	_box(r, CRATE.darkened(0.15))
 	Shapes.rect(self, Rect2(r.position.x, r.position.y, r.size.x, 5.0), CRATE_LIGHT)
 	var px := r.position.x + 30.0
 	while px < r.end.x - 20.0:
 		_line(Vector2(px, r.position.y), Vector2(px, r.end.y), 2.0, Color(OUTLINE, 0.5))
 		px += 46.0
-	Shapes.ellipse(self, Vector2(r.get_center().x, r.end.y + 9.0), r.size.x * 0.38, 9.0, OUTLINE)
-	Shapes.ellipse(self, Vector2(r.get_center().x, r.end.y + 7.0), r.size.x * 0.36, 7.0, CRATE.darkened(0.35))
+	for end_x: float in [r.position.x + 4.0, r.end.x - 4.0]:
+		Shapes.rect(self, Rect2(end_x - 4.5, r.position.y - 3.0, 9.0, r.size.y + 6.0), OUTLINE)
+		Shapes.rect(self, Rect2(end_x - 2.5, r.position.y - 1.0, 5.0, r.size.y + 2.0), BRASS)
 
 
 ## A pole with a pennant that ripples.
@@ -317,6 +406,18 @@ func _draw_glow() -> void:
 			Shapes.disc(self, MapObjects.barrel_rect(w.barrels[i]).get_center(), 46.0, Color(1.0, 0.6, 0.2, 0.5))
 	for i in w.platforms.size():
 		var r := _platform_rect(i)
+		if w.platforms[i].get("style", "deck") == "airship":
+			# The lamp under the keel lights the deck.
+			var drift := _cur_plat[i].x - _prev_plat[i].x
+			if absf(drift) > 0.01:
+				_ship_face[i] = signf(drift)
+			var face: float = _ship_face.get(i, 1.0)
+			var lamp := Vector2(r.get_center().x + face * r.size.x * 0.108, r.position.y - 68.0 + sin(_time * 1.3 + i * 2.0) * 5.0)
+			var flick := 0.88 + 0.12 * sin(_time * 8.0 + i * 1.7)
+			Shapes.disc(self, lamp, 90.0, Color(1.0, 0.72, 0.35, 0.035 * flick))
+			Shapes.disc(self, lamp, 36.0, Color(1.0, 0.78, 0.4, 0.08 * flick))
+			Shapes.disc(self, lamp, 13.0, Color(1.0, 0.9, 0.6, 0.3 * flick))
+			continue
 		Shapes.ellipse(self, Vector2(r.get_center().x, r.end.y + 6.0), r.size.x * 0.4, 9.0, Color(0.4, 0.8, 1.0, 0.25))
 	var n := 0
 	for p in w.props:
