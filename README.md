@@ -6,9 +6,9 @@ flight, small vertical arenas, weapons to fight over. Original code, art, sound 
 ![The second hill and its keep on Burrow Hill](docs/screenshot.png)
 
 **Status: Milestones 3 and 4 of 5 are built and waiting for a real playtest.** You play rounds against
-practice bots, or host a game that other people join with a short code: on the same network, or across the
-internet through your router or a tunnel. Six guns, grenades, melee, pickups, headshots, sound, three maps.
-Network play has been tested on one PC and over a simulated bad connection, not yet between two houses; see
+practice bots, or host a game that other people join with a short code, on the same network or across the
+internet, with nothing extra to install. Six guns, grenades, melee, pickups, headshots, sound, three maps.
+Network play has been tested on one PC and over a simulated bad connection, not yet between two homes; see
 [Hosting and multiplayer](#hosting-and-multiplayer), [the roadmap](#roadmap) and [docs/DESIGN.md](docs/DESIGN.md).
 
 This is an original game in the jetpack-arena genre. It borrows rules that the genre shares (headshots, damage
@@ -172,15 +172,16 @@ tweaks. Each one is a short recipe that is easy to change, and loudness per soun
 
 Runs without opening a window and exits non-zero on failure. Two parts:
 
-- **Simulation tests** (`tests/`, 128 checks): movement, jumping, jetpack and fuel; walking up and down
+- **Simulation tests** (`tests/`, 136 checks): movement, jumping, jetpack and fuel; walking up and down
   slopes, kerbs, steep faces and thin rock; caves; launch pads, rings, teleporters, hazards, barrels, crates
   and moving platforms; fire rate, magazines and
   reloads; head and body hits, range falloff, crouching; every weapon class, switching, reserve ammo;
   rockets, grenades, blast falloff and walls; melee; armor and each pickup; round end and restart; the data
   files; the synthesized sounds; a check that every drawn rock edge matches its collision; bot matches on
   every map in which nobody may end up inside the terrain; and network play: saving and restoring a match
-  exactly, join codes, and a server with clients over a pretend connection that delays, reorders and drops
-  packets.
+  exactly, join codes, a server with clients over a pretend connection that delays, reorders and drops
+  packets, the lobby, and meeting up by game code through a stand-in for the meeting point (the real
+  service is never contacted by the tests).
 - **Input self-test** (`--selftest`, 24 checks): feeds synthetic key, mouse-button and mouse-wheel events
   through the engine's normal input path and checks that the player really moves, crouches, flies, shoots,
   reloads, switches weapon, throws, swings and pauses.
@@ -210,50 +211,71 @@ the top of [src/sim/map_loader.gd](src/sim/map_loader.gd). Burrow Hill is genera
 ## Hosting and multiplayer
 
 Up to eight players, counting bots. One person hosts; their PC runs the match and decides everything
-(movement, hits, kills). Everyone else joins it.
+(movement, hits, kills). Everyone else joins it, from the same room or from another country, with one
+short code and nothing else to install.
 
-**To host:** menu, *Host a game*, *Open the lobby*. The lobby shows your join codes, each with a **Copy**
-button: send one to your friends. As they arrive they appear in the list, and each presses **I am ready**.
-When everyone is ready, **Start game** lights up; pressing it counts down from 5 and the round begins for
-everybody at once. Someone un-readying, or a newcomer walking in, stops the countdown; the host can also
-cancel it. The first time you host, Windows asks whether to let the game through the firewall: allow it
-on private networks, or nobody can reach you.
+**To host:** menu, *Host a game*, *Open the lobby*. After a second or two the lobby shows a **game code**
+such as `K7M-2QX` with a **Copy** button: send it to your friends. As they arrive they appear in the list,
+and each presses **I am ready**. When everyone is ready, **Start game** lights up; pressing it counts down
+from 5 and the round begins for everybody at once. Someone un-readying, or a newcomer walking in, stops
+the countdown; the host can also cancel it. The first time you host, Windows asks whether to let the game
+through the firewall: allow it, or nobody can reach you.
 
 **To join:** menu, *Join a game*, type the code. You land in the host's lobby; press **I am ready**. If
 the round has already started you go straight in instead, and when the game is full a bot steps aside
-for you. Codes are 8 or 12 letters and digits and never contain 0, 1, I or O; a mistyped one is caught
-before anything is sent.
+for you. Codes never contain 0, 1, I or O. A code works while the host's lobby or game is open.
 
-In the lobby the host can also press **Ask my router (UPnP)** or paste a tunnel address, without going
-back to the menu; a new code appears when it works. During a match, Esc shows the codes again.
+**How one code reaches across networks.** Home routers refuse connections from outside unless the PC
+behind them has just sent something to that same outside address. So the two games arrange to send to
+each other at the same moment:
 
-Which code works depends on where your friends are:
+1. Each game asks a public STUN server "what address and port do I appear to come from?".
+2. The host pins a note with its answer on a notice board at the meeting point; the joiner looks the note
+   up with the game code and pins its own.
+3. Both fire a few packets at each other. Each router now expects the other side, and the real connection
+   goes straight from PC to PC. Nothing of the game itself passes through anyone's server.
 
-| They are | What to do | Code shown as |
-| --- | --- | --- |
-| On the same Wi-Fi or network | Nothing extra | Same network code |
-| Somewhere else, and your router allows it | Tick *Ask my router to let them in (UPnP)* before hosting. The game asks the router to open UDP port 27815 and takes that back when you stop | Internet code |
-| Somewhere else, and that fails | Run a tunnel program and paste its public address into the host screen | Tunnel code |
+Two players behind the same router are simply pointed at each other's local address.
 
-**Tunnels.** The game does not talk to any tunnel service itself; it only needs UDP port 27815 on the
-host's PC to be reachable. With [playit.gg](https://playit.gg) (its site lists plain UDP tunnels on the free
-plan): install their program, create a **UDP** tunnel with local address `127.0.0.1` and local port
-`27815`, and paste the public address and port it shows you (something like `name.example:12345`) into
-*tunnel address* on the host screen. Friends can type the resulting code, or that address itself, into the
-join box. Router port forwarding of UDP 27815, or a VPN that puts you on one network, work the same way.
+**What leaves your PC to make that work, and to whom.**
 
-**A code is your address.** There is no central server handing out codes, so a code is simply the host's
-address and port written compactly, with a check digit. Share it only with people you would give your IP
-address to.
+- *The meeting point* is [ntfy.sh](https://ntfy.sh), a free, open-source message service, used without an
+  account. The host's note holds its public address and port and its local network addresses; a joiner's
+  note holds its public address and port. Notes are scrambled with the game code and pinned to boards
+  whose names are derived from the code, so the service sees only noise, plus (like any web server) the
+  IP address each request came from. The host's note is kept by the service for up to 12 hours; joiners'
+  notes are not kept. A six-character code is a short key: it keeps addresses away from casual readers,
+  it is not strong secrecy. Give a code only to people you would let connect to your PC.
+- *STUN servers* run by Google and Cloudflare are asked the "where do I appear to come from" question.
+  They see your IP address and nothing about the game.
+- It is somebody else's free service. If it is down or slow, the lobby says the game code is not
+  available and falls back to same-network codes; to use another copy of the service, change `SERVER`
+  in [src/net/ntfy_board.gd](src/net/ntfy_board.gd).
 
-**Trying it on one PC:** start the game twice. Host in one window, and in the other join `localhost`.
+**When it does not get through.** A minority of connections cannot be linked directly: some mobile
+hotspots and some providers hand every outgoing connection a different port, and then nobody outside can
+aim at you. The lobby says so when it sees that on the host's side, and only then offers two manual ways
+in: **Ask my router (UPnP)**, or pasting the public address of a tunnel program (for example a
+[playit.gg](https://playit.gg) UDP tunnel to `127.0.0.1` port `27815`). The longer 8 or 12 character codes
+those produce are the host's address written out, and the join box also takes a plain `host:port`. With
+no internet at all, the lobby shows a same-network code that works on the local network.
 
-**What has been checked, and what has not.** Checked: a host and two clients on one PC over real sockets
+**Trying it on one PC:** start the game twice. Host in one window, and in the other join with the game
+code (or `localhost`).
+
+**What has been checked, and what has not.** Checked on one PC: a host and two clients over real sockets
 agree on the scoreboard tick for tick; over a simulated link with 50 to 85 ms delay each way and 8% loss a
-client's own position is off by less than a pixel on average, every kill arrives exactly once, and late joining,
-leaving and a full game behave. A full fight with eight players costs each client about 27 KB a second.
-**Not** checked: two different PCs, the firewall prompt, UPnP on a real router, and a real tunnel. Those need
-a second machine and your say-so for the router; expect to find something.
+client's own position is off by less than a pixel on average, every kill arrives exactly once, and late
+joining, leaving and a full game behave; the lobby, ready, start, cancel and countdown work from both
+sides with the real buttons; a host and a joiner found each other by game code through the real meeting
+point; the address lookup works against the real STUN servers, and this PC's router keeps one port for
+all destinations, which is the kind that can be reached. A full fight with eight players costs each
+client about 27 KB a second.
+**Not** checked, because it takes a second network: a connection between two different routers. That is
+the whole point of the game code, and one PC cannot prove it. The first real test is you and a friend in
+two homes. A phone hotspot is a poor stand-in for a second home: many of them are the kind that cannot be
+reached, and a failure there says little about ordinary broadband. Also not checked: the firewall prompt,
+UPnP on a real router, a real tunnel.
 
 **How it feels with lag.** Your own movement and shots respond at once (the client plays ahead and the
 server corrects it). Other players are shown where they will be if they keep doing what they were doing, so
@@ -291,7 +313,8 @@ src/sim/     the game rules: movement, weapons, projectiles, damage, pickups, ro
 src/input/   key bindings and the keyboard/mouse adapter
 src/view/    everything drawn in the world: characters, map, backdrop, pickups, camera, particles
 src/ui/      the HUD and the front menu
-src/net/     network play: protocol, server, predicting client, the ENet wire, join codes, router port opening
+src/net/     network play: protocol, server, predicting client, the ENet wire, game codes and the meeting point,
+             address lookup (STUN), address codes, router port opening
 src/audio/   synthesized sounds and the event-to-sound mapping
 src/game/    one running session: steps the simulation and connects it to input, view, HUD and audio
 src/dev/     the input self-test
@@ -320,6 +343,8 @@ Used by the tests and for taking screenshots. They never grab the mouse and are 
 | `--perf` | Print frame-time numbers on exit (use with `--quit-after`) |
 | `--bind=127.0.0.1` | With `--host`: accept connections from this PC only (no firewall prompt) |
 | `--lobby` | With `--host`: open a lobby first instead of starting the round at once |
+| `--meet`, `--room=CODE` | With `--lobby --bind=127.0.0.1`: put the game on the meeting point anyway, under a given game code |
+| `--no-meet` | With `--lobby`: no game code, no outside services |
 | `--start-when=N` | With `--lobby`: press Start as soon as N people have joined and are ready |
 | `--ready` or `--ready=N` | With `--join`: say ready at once, or at tick N |
 | `--netlog` | Print the scoreboard every ten seconds, to compare a host with its clients |
@@ -339,5 +364,5 @@ Example, from Git Bash: `tools/godot.sh -w --resolution 1280x720 -- --autopilot 
 | 1. Playable prototype | Movement, jump, jetpack, mouse aim, one weapon, one map, health and death | Done |
 | 2. Complete combat | Weapons, switching, ammo, grenades, explosions, melee, pickups, armor, rounds; sound brought forward | Done, awaiting a playtest |
 | 3. Multiplayer | Hosting, a lobby with ready and countdown, joining mid-match, prediction and reconciliation, server-authoritative combat | Built; tested on one PC and over a simulated bad link. Needs a match between two PCs |
-| 4. Internet play | Join codes, tunnel addresses, router port opening (UPnP), ping display, timeouts | Built; the internet paths (UPnP, a real tunnel) have not been tried yet |
+| 4. Internet play | One game code that works across networks (meeting point, STUN, hole punching), with UPnP and tunnel addresses as fallbacks; ping display, timeouts | Built; the meeting point and address lookup are tested live, a link between two different routers has not been tried yet |
 | 5. Polish | Team mode, menus, key remapping, settings, .exe build | Planned |

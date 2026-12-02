@@ -21,11 +21,14 @@ enum Mode { SOLO, HOST, CLIENT }
 const BOT_NAMES: Array[String] = ["Rivet", "Gasket", "Sprocket", "Dynamo", "Piston", "Ratchet", "Flange"]
 ## Ticks to wait for a host to answer before giving up.
 const CONNECT_TICKS := 8 * 60
+## The same when joining by game code: the two routers may need a few tries.
+const CODE_CONNECT_TICKS := 14 * 60
 ## Ticks of silence from the host before the connection counts as lost.
 const SILENCE_TICKS := 6 * 60
 
 ## Command-line options (see README): bots, skill, map, kills, seed, name, volume, zoom, spawn,
-## host, lobby, port, bind, upnp, tunnel, join,
+## host, lobby, port, bind, upnp, tunnel, join, meet (use the meeting point even when bound to
+## this PC only), room (a fixed game code),
 ## and for automated runs: autopilot, selftest, tour, no-grab, sound, shots, shot-every,
 ## quit-after, perf, netlog, pause-at, leave-at, start-when (host: press Start once this many
 ## people are in and ready), cancel-once (host: press Cancel partway through the first countdown),
@@ -54,6 +57,19 @@ var _link: EnetLink
 var _server: NetServer
 var _client: NetClient
 var _upnp: UpnpPort
+var _board: NtfyBoard
+var _host_meet: HostMeet
+var _join_meet: JoinMeet
+var _stun: StunProbe
+## Hosting: the game port is opened once its public address has been looked up.
+var _waiting_for_stun: bool = false
+var _keepalive_left: float = 0.0
+## Joining by game code: 0 not in use, 1 finding our own address, 2 asking the
+## meeting point, 3 opening our router toward the host, 4 connecting.
+var _join_stage: int = 0
+var _room: String = ""
+var _join_port: int = 0
+var _punch_ticks: int = 0
 var _port: int = NetProto.DEFAULT_PORT
 var _tunnel_code: String = ""
 var _server_peer: int = 0
@@ -157,17 +173,47 @@ func _player_name() -> String:
 
 func _start_host(map_id: String) -> bool:
 	_port = clampi(int(options.get("port", NetProto.DEFAULT_PORT)), 1024, 65535)
-	_link = EnetLink.new()
-	var err := _link.host(_port, str(options.get("bind", "*")))
-	if err != OK:
-		_end("Could not open port %d for hosting (is another game already hosting on this PC?)." % _port)
-		return false
 	_server = NetServer.new()
 	_server.sim = sim
 	_server.map_id = map_id
 	_server.bots = _bots
-	_server.send = _link.send
-	_server.drop = _link.drop
+	_server.send = func(peer: int, bytes: PackedByteArray, reliable: bool) -> void:
+		if _link != null:
+			_link.send(peer, bytes, reliable)
+	_server.drop = func(peer: int) -> void:
+		if _link != null:
+			_link.drop(peer)
+	if _uses_meeting_point() and not _loopback_only():
+		# The public address of the game port has to be looked up before the game
+		# itself opens that port. It takes a second or two; the lobby does not wait.
+		_stun = StunProbe.new()
+		_stun.start(_port)
+		_waiting_for_stun = true
+		return true
+	if not _open_host_link():
+		return false
+	if _uses_meeting_point():
+		_start_host_meet({})
+	return true
+
+
+## A game code is offered for lobbies opened from the menu. Runs bound to this
+## PC alone (automated ones) only use the meeting point when told to.
+func _uses_meeting_point() -> bool:
+	return options.has("lobby") and not options.has("no-meet") and (not _loopback_only() or options.has("meet"))
+
+
+func _loopback_only() -> bool:
+	return str(options.get("bind", "*")).begins_with("127.")
+
+
+func _open_host_link() -> bool:
+	_link = EnetLink.new()
+	var err := _link.host(_port, str(options.get("bind", "*")))
+	if err != OK:
+		_link = null
+		_end("Could not open port %d for hosting (is another game already hosting on this PC?)." % _port)
+		return false
 	if options.has("upnp"):
 		_upnp = UpnpPort.new()
 		_upnp.open(_port)
@@ -175,9 +221,49 @@ func _start_host(map_id: String) -> bool:
 	return true
 
 
+## Puts this game on the meeting point under a fresh game code.
+func _start_host_meet(public: Dictionary) -> void:
+	_board = NtfyBoard.new()
+	add_child(_board)
+	var local: Array = []
+	if _loopback_only():
+		local.append(["127.0.0.1", _port])
+	else:
+		for a in JoinCode.local_addresses().slice(0, 3):
+			local.append([a, _port])
+	_host_meet = HostMeet.new()
+	_host_meet.start(_board, public, local, RoomCode.clean(str(options.get("room", ""))))
+
+
+## The host's share of meeting up: aim packets at joiners who have announced
+## themselves, and remind the router now and then that the game port is in use.
+func _host_meet_tick() -> void:
+	if _waiting_for_stun:
+		if not _stun.done:
+			return
+		_stun.finish()
+		_waiting_for_stun = false
+		if not _open_host_link():
+			return
+		_start_host_meet({"ip": _stun.public_ip, "port": _stun.public_port} if _stun.ok else {})
+	if _host_meet == null or _link == null:
+		return
+	var dt := 1.0 / _tuning.tick_rate
+	for target: Array in _host_meet.tick(dt):
+		if not _loopback_only():
+			_link.punch(target[0], target[1])
+	_keepalive_left -= dt
+	if _keepalive_left <= 0.0 and _stun != null and _stun.ok and not _stun.keepalive_to.is_empty():
+		_keepalive_left = 15.0
+		_link.send_raw(_stun.keepalive_to[0], _stun.keepalive_to[1], StunProbe.request()[0])
+
+
 ## Works out the codes to show: one per way in that we know about.
 func _refresh_codes() -> void:
 	join_codes.clear()
+	var game_code := _host_meet != null and _host_meet.state == HostMeet.State.OPEN
+	if game_code:
+		join_codes.append(["Game", RoomCode.pretty(_host_meet.code)])
 	if _upnp != null and _upnp.state == UpnpPort.State.OPEN:
 		join_codes.append(["Internet", JoinCode.encode(_upnp.public_ip, _port)])
 	if _tunnel_code == "":
@@ -185,7 +271,7 @@ func _refresh_codes() -> void:
 		var tunnel := str(options.get("tunnel", "")).strip_edges()
 		var t := JoinCode.parse_target(tunnel) if tunnel != "" else {"ok": false}
 		_tunnel_code = "-"
-		if t["ok"]:
+		if t["ok"] and t.has("host"):
 			var ip: String = t["host"]
 			if not ip.is_valid_ip_address():
 				ip = IP.resolve_hostname(ip, IP.TYPE_IPV4)
@@ -193,10 +279,11 @@ func _refresh_codes() -> void:
 			_tunnel_code = code if code != "" else tunnel
 	if _tunnel_code != "-":
 		join_codes.append(["Tunnel", _tunnel_code])
-	# Usually one. A PC with a second adapter (a VPN, a virtual machine) gets two,
-	# and only one of them is the real network, so both are offered.
-	for a in JoinCode.local_addresses().slice(0, 2):
-		join_codes.append(["Same network", JoinCode.encode(a, _port)])
+	if not game_code:
+		# Until the game code is live (or with no internet at all) these still work
+		# on the local network. Usually one; a PC with a second adapter gets two.
+		for a in JoinCode.local_addresses().slice(0, 2):
+			join_codes.append(["Same network", JoinCode.encode(a, _port)])
 	if hud != null:
 		hud.net_lines = _net_lines()
 
@@ -215,6 +302,8 @@ func _net_lines() -> Array[String]:
 		lines.append("%d joined      C  copy the first code" % _server.player_count())
 	elif mode == Mode.CLIENT and _link != null:
 		lines.append("Joined %s      ping %d ms" % [_target_text, int(_link.ping_ms(_server_peer))])
+		if _netlog:
+			lines.append("connected to " + _link.peer_address(_server_peer))
 	return lines
 
 
@@ -226,23 +315,91 @@ func _start_client() -> void:
 		return
 	_client = NetClient.new(_tuning, _weapons)
 	_client.player_name = _player_name() if options.has("name") else "Player"
-	_link = EnetLink.new()
-	var err := _link.join(target["host"], target["port"])
-	if err != OK:
-		_end("Could not find '%s'." % target["host"] if err == ERR_CANT_RESOLVE else "Could not start a connection.")
-		return
 	_client.send = func(bytes: PackedByteArray, reliable: bool) -> void:
-		_link.send(_server_peer, bytes, reliable)
+		if _link != null:
+			_link.send(_server_peer, bytes, reliable)
 	var layer := CanvasLayer.new()
 	add_child(layer)
 	_status = Label.new()
-	_status.text = "Joining %s ..." % _target_text
 	_status.add_theme_font_size_override("font_size", 34)
 	_status.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_status.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	layer.add_child(_status)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+	if target.has("room"):
+		# A game code: look the game up at the meeting point first.
+		_room = target["room"]
+		_target_text = RoomCode.pretty(_room)
+		_status.text = "Looking for game %s ..." % _target_text
+		_board = NtfyBoard.new()
+		add_child(_board)
+		if _loopback_only():
+			_join_meet = JoinMeet.new()
+			_join_meet.start(_board, _room, {})
+			_join_stage = 2
+		else:
+			_join_port = 30000 + randi() % 20000
+			_stun = StunProbe.new()
+			_stun.start(_join_port)
+			_join_stage = 1
+		return
+
+	_status.text = "Joining %s ..." % _target_text
+	_link = EnetLink.new()
+	var err := _link.join(target["host"], target["port"])
+	if err != OK:
+		_link = null
+		_end("Could not find '%s'." % target["host"] if err == ERR_CANT_RESOLVE else "Could not start a connection.")
+
+
+## Joining by game code, up to the point where a connection attempt is under way.
+func _join_tick() -> void:
+	var dt := 1.0 / _tuning.tick_rate
+	match _join_stage:
+		1:
+			if not _stun.done:
+				return
+			_stun.finish()
+			_join_meet = JoinMeet.new()
+			_join_meet.start(_board, _room, {"ip": _stun.public_ip, "port": _stun.public_port} if _stun.ok else {})
+			_join_stage = 2
+		2:
+			_join_meet.tick(dt)
+			if _join_meet.state == JoinMeet.State.FAILED:
+				_end(_join_meet.problem)
+			elif _join_meet.state == JoinMeet.State.FOUND:
+				_link = EnetLink.new()
+				var bind := "127.0.0.1" if _loopback_only() else "*"
+				if _link.open_client(bind, _join_port) != OK and _link.open_client(bind, 0) != OK:
+					_link = null
+					_end("Could not start a connection.")
+					return
+				_status.text = "Found game %s. Connecting ..." % _target_text
+				_punch_ticks = 0
+				_join_stage = 3
+		3:
+			# A short burst toward the host first, so our own router is already
+			# expecting its answer when the real connection attempt goes out.
+			_join_meet.tick(dt)
+			_punch_ticks += 1
+			var far: Array = _join_meet.host_public
+			var punching := not far.is_empty() and not _loopback_only()
+			if punching and _punch_ticks % 6 == 1:
+				_link.punch(far[0], far[1])
+			if not punching or _punch_ticks >= 36:
+				# The public address goes first: it is the one that must leave from the port we announced.
+				var targets: Array = _join_meet.candidates.duplicate()
+				if targets.has(far):
+					targets.erase(far)
+					targets.push_front(far)
+				if _link.connect_many(targets) != OK:
+					_link = null
+					_end("Could not start a connection.")
+					return
+				_wait_ticks = 0
+				_join_stage = 4
 
 
 # --- The lobby -------------------------------------------------------------------
@@ -313,21 +470,34 @@ func _show_lobby() -> void:
 		state["codes"] = join_codes
 		state["can_upnp"] = _upnp == null
 		var notes := ""
-		var far := false
-		for row: Array in join_codes:
-			if row[0] != "Same network":
-				far = true
+		var manual := false
+		var meeting := _uses_meeting_point()
 		if _lobby_note != "":
 			notes = _lobby_note
+			manual = true
 		elif _upnp != null and _upnp.state == UpnpPort.State.WORKING:
 			notes = "Asking the router to open port %d..." % _port
+			manual = true
 		elif _upnp != null and _upnp.state == UpnpPort.State.FAILED:
 			notes = _upnp.problem
-		elif far:
-			notes = "Friends on another network use the Internet or Tunnel code. The Same network code only works on your own Wi-Fi."
+			manual = true
+		elif meeting and (_waiting_for_stun or _host_meet == null or _host_meet.state == HostMeet.State.STARTING):
+			notes = "Setting up your game code ..."
+		elif meeting and _host_meet.state == HostMeet.State.FAILED:
+			notes = _host_meet.problem + " Until it can be reached, only friends on your own network can join, with the codes above."
+			manual = true
+		elif meeting and _stun != null and _stun.ok and _stun.changes_port:
+			notes = "The game code is live, but this router sends every connection out from a different port, so friends on other networks may not get through. If they cannot, try one of these:"
+			manual = true
+		elif meeting and _stun != null and not _stun.ok:
+			notes = "The game code is live for friends on your own network. This PC's public address could not be found, so friends elsewhere may not get through. If they cannot, try one of these:"
+			manual = true
+		elif meeting:
+			notes = "Friends anywhere can join with the game code. It works while this lobby or the game is open."
 		else:
-			notes = "These codes only work on your own Wi-Fi or network. For friends somewhere else:"
+			notes = "These codes work on your own Wi-Fi or network."
 		state["notes"] = notes
+		state["show_manual"] = manual
 	else:
 		state["phase"] = _client.lobby.get("phase", NetProto.Phase.LOBBY)
 		state["countdown"] = _client.lobby.get("countdown", 0)
@@ -353,6 +523,25 @@ func _end(message: String) -> void:
 
 
 func _close_net() -> void:
+	if _stun != null:
+		_stun.finish()
+		_stun = null
+	_waiting_for_stun = false
+	if _host_meet != null:
+		_host_meet.close()  # leaves word that the game has ended
+		_host_meet = null
+	if _join_meet != null:
+		_join_meet.close()
+		_join_meet = null
+	if _board != null:
+		# Give a last note a few seconds to go out, then let the board go.
+		var board := _board
+		_board = null
+		if is_inside_tree() and board.is_inside_tree():
+			board.reparent(get_tree().root, false)
+			get_tree().create_timer(4.0).timeout.connect(board.queue_free)
+		else:
+			board.queue_free()
 	if _upnp != null:
 		_upnp.close()
 		_upnp = null
@@ -452,14 +641,18 @@ func _sample(me: PlayerState) -> InputFrame:
 func _local_tick() -> void:
 	var tick_started := Time.get_ticks_usec()
 	if mode == Mode.HOST:
-		for ev: Array in _link.poll():
-			match ev[0]:
-				EnetLink.CLOSED:
-					_server.peer_left(ev[1])
-				EnetLink.PACKET:
-					_server.packet(ev[1], ev[2])
-		if _upnp != null and _upnp.state != UpnpPort.State.WORKING and _ticks_run % 30 == 0:
-			_refresh_codes()
+		_host_meet_tick()
+		if _over:
+			return
+		if _link != null:
+			for ev: Array in _link.poll():
+				match ev[0]:
+					EnetLink.CLOSED:
+						_server.peer_left(ev[1])
+					EnetLink.PACKET:
+						_server.packet(ev[1], ev[2])
+			if _ticks_run % 30 == 0 and (_upnp == null or _upnp.state != UpnpPort.State.WORKING):
+				_refresh_codes()
 		if view == null:
 			# In the lobby: nothing is simulated until the countdown has run out.
 			# Unattended runs press the same button a person would.
@@ -495,18 +688,25 @@ func _local_tick() -> void:
 
 
 func _client_tick() -> void:
+	if _join_stage > 0 and _join_stage < 4:
+		_join_tick()
+		return
+	if _join_meet != null and _server_peer == 0:
+		_join_meet.tick(1.0 / _tuning.tick_rate)  # writes our note again while we are not in yet
 	for ev: Array in _link.poll():
 		match ev[0]:
 			EnetLink.OPENED:
 				_server_peer = ev[1]
 				_client.connected()
+				if _join_meet != null:
+					_join_meet.close()
 			EnetLink.CLOSED:
 				if view != null:
 					_end("The host ended the game.")
 				elif _was_in_lobby:
 					_end("The host closed the lobby.")
 				else:
-					_end("Nobody answered at %s. Check the code, and that the host has let the game through their firewall." % _target_text)
+					_end(_no_answer())
 				return
 			EnetLink.PACKET:
 				_client.packet(ev[2])
@@ -534,8 +734,8 @@ func _client_tick() -> void:
 				_save_shot(_ticks_run, "lobby")
 			if _client.silent_ticks > SILENCE_TICKS:
 				_end("The connection to the host was lost.")
-		elif _wait_ticks > CONNECT_TICKS:
-			_end("Nobody answered at %s. Check the code, and that the host has let the game through their firewall." % _target_text)
+		elif _wait_ticks > (CODE_CONNECT_TICKS if _room != "" else CONNECT_TICKS):
+			_end(_no_answer())
 		return
 	if _client.silent_ticks > SILENCE_TICKS:
 		_end("The connection to the host was lost.")
@@ -558,6 +758,15 @@ func _client_tick() -> void:
 		hud.net_lines = _net_lines()
 	_tick_usec_total += Time.get_ticks_usec() - tick_started
 	_tick_count += 1
+
+
+## Why a connection attempt came to nothing, as far as can be told from here.
+func _no_answer() -> String:
+	if _room == "":
+		return "Nobody answered at %s. Check the code, and that the host has let the game through their firewall." % _target_text
+	if _stun != null and _stun.ok and _stun.changes_port:
+		return "Found game %s, but could not connect. Your own router sends every connection out from a different port, which rules out a direct link from this network. Try from another connection, or host the game yourself." % _target_text
+	return "Found game %s, but could not connect to it. One of the two routers is not letting a direct link through, or the host has not let the game through their firewall." % _target_text
 
 
 func _present() -> void:

@@ -119,7 +119,8 @@ func _ready() -> void:
 ## Shows the lobby as it now is.
 ## state: {phase, countdown (ticks), tick_rate, my_id, players: [{id, name,
 ## ready, bot, host, color}], codes: [[label, code]], notes: String,
-## can_upnp: bool, joined: String}
+## can_upnp: bool, show_manual: bool (offer the router and tunnel fallbacks),
+## joined: String}
 func show_state(state: Dictionary) -> void:
 	_state = state
 	if _action == null:
@@ -134,7 +135,7 @@ func show_state(state: Dictionary) -> void:
 		_rebuild(codes, players, state.get("my_id", 0), str(state.get("joined", "")))
 	_notes.text = str(state.get("notes", ""))
 	_notes.visible = _notes.text != ""
-	_internet_row.visible = is_host
+	_internet_row.visible = is_host and state.get("show_manual", false)
 	_upnp_button.visible = state.get("can_upnp", false)
 
 	var waiting := 0
@@ -164,7 +165,11 @@ func show_state(state: Dictionary) -> void:
 			_status.text = "Waiting for %d %s to be ready" % [waiting, "player" if waiting == 1 else "players"]
 			_status.add_theme_color_override("font_color", WAIT)
 		elif is_host:
-			_status.text = "Everyone is ready" if players.size() > 1 else "Send a code to your friends, or start on your own"
+			var people := 0
+			for row: Dictionary in players:
+				if not row["bot"] and not row["host"]:
+					people += 1
+			_status.text = "Everyone is ready" if people > 0 else "Send the code to your friends, or start on your own"
 			_status.add_theme_color_override("font_color", GOOD)
 		else:
 			_status.text = "Everyone is ready. Waiting for the host to start"
@@ -209,10 +214,11 @@ func _rebuild(codes: Array, players: Array, my_id: int, joined: String) -> void:
 		for row: Array in codes:
 			var line := HBoxContainer.new()
 			line.add_theme_constant_override("separation", 14)
-			var what := _left("%s code" % row[0], Hud.DIM, 24)
+			var main := str(row[0]) == "Game"
+			var what := _left("%s code" % row[0], Hud.TEXT if main else Hud.DIM, 28 if main else 24)
 			what.custom_minimum_size = Vector2(250, 0)
 			line.add_child(what)
-			var code := _left(row[1], Hud.GOLD, 38)
+			var code := _left(row[1], Hud.GOLD, 56 if main else 38)
 			code.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			line.add_child(code)
 			var copy := Button.new()
@@ -222,7 +228,7 @@ func _rebuild(codes: Array, players: Array, my_id: int, joined: String) -> void:
 			line.add_child(copy)
 			_codes_box.add_child(line)
 	elif joined != "":
-		_codes_box.add_child(_label("You are in the game at %s" % joined, Hud.DIM, 22))
+		_codes_box.add_child(_label("You are in game %s" % joined, Hud.DIM, 22))
 
 	for child in _players_box.get_children():
 		child.queue_free()

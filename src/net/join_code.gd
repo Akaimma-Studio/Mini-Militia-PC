@@ -2,10 +2,11 @@ class_name JoinCode
 extends RefCounted
 ## Short codes that stand for "this address, this port".
 ##
-## There is no meeting-point server behind the game, so a code cannot be a
-## random ticket: it is the host's address itself, written in letters that are
-## easy to read out and with a check built in so a typo is caught. Eight
-## characters when the game is on the usual port, twelve otherwise.
+## These are the fallback codes, for when the meeting point cannot be used
+## (no internet, or a router that needs UPnP or a tunnel): the host's address
+## itself, written in letters that are easy to read out and with a check built
+## in so a typo is caught. Eight characters when the game is on the usual
+## port, twelve otherwise. The six-character game codes are RoomCode's.
 
 ## No 0, 1, I or O: nothing that can be mistaken for something else.
 const ALPHABET := "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"

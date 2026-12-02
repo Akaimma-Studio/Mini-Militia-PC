@@ -21,27 +21,29 @@ PLAYING
 
 PLAYING TOGETHER
 
-Everyone needs this same copy of the game.
+Everyone needs this same copy of the game, and an internet connection.
 
-The host picks "Host a game", then "Open the lobby". The lobby shows join codes, each
-with a Copy button: send one to your friends. Everyone else picks "Join a game", types
-the code in, and presses "I am ready". When everyone is ready the host presses
-"Start game"; it counts down from 5 and the round begins. Codes never contain 0, 1, I or O.
-Someone who joins after the round has started goes straight in.
+The host picks "Host a game", then "Open the lobby". After a moment the lobby shows a
+game code such as K7M-2QX, with a Copy button. Send it to your friends, wherever they
+are. Everyone else picks "Join a game", types the code in, and presses "I am ready".
+When everyone is ready the host presses "Start game"; it counts down from 5 and the
+round begins. Codes never contain 0, 1, I or O. Someone who joins after the round has
+started goes straight in.
 
 The first time you host, Windows asks whether to let the game through the firewall.
 Allow it, or nobody can reach you.
 
-  Friends on the same Wi-Fi or network: the "Same network" code just works.
+How the code works: both games look up their own public address, swap those addresses
+through a free public message service (ntfy.sh), and then connect straight to each
+other. The addresses are scrambled with the game code on the way. Give a code only to
+people you would let connect to your PC.
 
-  Friends somewhere else, either:
-    - press "Ask my router (UPnP)" in the lobby and give them the "Internet" code
-      that appears, or
-    - run a tunnel program (for example playit.gg: make a UDP tunnel to 127.0.0.1,
-      port 27815) and paste the public address it shows you into the lobby;
-      give them the "Tunnel" code, or that address itself.
+If a friend cannot get in: a few internet connections (some phone hotspots and some
+providers) do not allow direct links. The lobby tells the host when theirs is one of
+them and then offers two manual ways in: asking the router (UPnP), or pasting the
+address of a tunnel program such as playit.gg (a UDP tunnel to 127.0.0.1, port 27815).
+Letting the person with the ordinary home connection host usually solves it.
 
-A code is the host's network address written in short form. Share it only with people
-you would give your address to.
+With no internet, the lobby shows a "Same network" code that works on your own Wi-Fi.
 
 To try it on one PC: start the game twice, host in one, and join "localhost" in the other.

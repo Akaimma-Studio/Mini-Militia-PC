@@ -112,16 +112,45 @@ later milestones want pre-rendered props or normal maps for lighting, Blender ca
   and reports clicks; the rules live in `NetServer`, where the tests can reach them. The protocol number
   went from 1 to 2, so a copy without the lobby is turned away rather than left hanging.
 
-**Join codes and tunnelling** (`src/net/join_code.gd`, `src/net/upnp_port.gd`). There is no meeting-point
-server, so a code is the host's IPv4 address (and port, if not the usual 27815) in a 32-letter alphabet
-without 0, 1, I and O, with a CRC-8 check: 8 or 12 characters. The join box also takes a plain
-`host:port`. The game never talks to a tunnel provider: a tunnel's public address is pasted into the host
-screen and turned into a code. UPnP is off unless the host ticks it, runs on a thread, removes its mapping
-on exit, and says so when the router is itself behind another network (where a tunnel is the only way).
-playit.gg's site (read December 2026) lists plain UDP tunnels on its free plan and says the game sees
-tunnelled players as local addresses, which is fine here since nothing depends on a player's address.
+**Game codes: joining across networks with no setup** (added after the user tried the first lobby: UPnP
+was refused by their router, and they did not want to run a tunnel program). The pieces:
 
-**Not verified:** two machines, the Windows firewall prompt, UPnP against a real router, a real tunnel.
+- `StunProbe` asks two public STUN servers what address and port a local UDP port appears to come from.
+  It has to use the very port the game will use, and ENet cannot receive a STUN answer on its own socket,
+  so the probe binds the port first, on a thread, and the game opens the port when the probe is done; the
+  lobby is on screen meanwhile. Two servers, because if they report different ports the router maps per
+  destination (symmetric) and nobody can aim at this PC; the lobby then says so instead of promising.
+- `RoomCode` is six characters. It names two notice boards (hashes of the code, one for the host and one
+  for joiners) and is the AES key for what is written on them.
+- `HostMeet` and `JoinMeet` hold the logic and talk to "a board": anything with `post`, `ask`, `listen`
+  and `take`. `NtfyBoard` is the real one (ntfy.sh over HTTPS: one streaming connection to listen, one
+  request to ask, a note or two to post, growing pauses on retry). The tests use an in-memory board, so
+  the test suite never touches the service.
+- The host pins its public and local addresses; a joiner reads them, pins its own public address, and the
+  host fires packets at it from the game socket (`ENetConnection.socket_send`) five times a second for
+  ten seconds. The joiner fires a short burst the other way and then connects from the port it announced.
+- `EnetLink.connect_many` tries several addresses for one host side by side, each from its own socket
+  (ENet allows one outgoing connection per socket); the first to answer is kept. Behind the same public
+  address the local addresses are tried first.
+- The host sends a small packet to the STUN server every 15 seconds so the router keeps the mapping.
+- A meeting point was unavoidable: without some third place, a host cannot learn where a joiner is
+  coming from, and punching needs both sides to send. The user chose the free public service over
+  hosting their own. What that costs is written in the README: it is someone else's service, the host's
+  note sits there scrambled for up to 12 hours, and a six-character key is not strong secrecy.
+- No relay. Connections that cannot be punched (symmetric NAT on either side) fail with a message that
+  says which side, and the lobby then offers UPnP and a tunnel address as manual ways in. A relay would
+  fix those cases and needs a server with bandwidth, which this project does not have.
+
+**Address codes, UPnP and tunnels** (`src/net/join_code.gd`, `src/net/upnp_port.gd`): the fallbacks. An
+address code is the host's IPv4 address (and port, if not the usual 27815) in a 32-letter alphabet without
+0, 1, I and O, with a CRC-8 check: 8 or 12 characters. The join box also takes a plain `host:port`. UPnP
+is off unless the host asks, runs on a thread, removes its mapping on exit, and says so when the router is
+itself behind another network. playit.gg's site (read December 2026) lists plain UDP tunnels on its free
+plan.
+
+**Verified:** everything above on one PC, including a real round trip through ntfy.sh and real STUN
+answers. **Not verified:** a punch between two different routers (one PC cannot do it), the Windows
+firewall prompt, UPnP against a real router, a real tunnel.
 
 ## 4. Risks
 

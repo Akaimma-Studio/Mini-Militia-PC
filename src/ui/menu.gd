@@ -102,7 +102,7 @@ func _ready() -> void:
 	_bots.value = int(_settings.get_value("host", "bots", 3))
 	bots_row.add_child(_bots)
 	_host.add_child(bots_row)
-	_host.add_child(_help("Next you get a lobby with a join code to send to your friends. People on the same Wi-Fi or network can always join. For friends somewhere else, use one of these (you can also do it from the lobby):"))
+	_host.add_child(_help("Next you get a lobby with a game code to send to your friends, wherever they are. The two settings below are only for the rare router that will not let a direct link through:"))
 	_upnp = CheckBox.new()
 	_upnp.text = "Ask my router to let them in (UPnP)"
 	_upnp.button_pressed = bool(_settings.get_value("host", "upnp", false))
@@ -121,7 +121,7 @@ func _ready() -> void:
 	inner.add_child(_join)
 	_join.add_child(_help("Type the code the host sent you from their lobby. A plain address such as example.host:12345 works too."))
 	_code = LineEdit.new()
-	_code.placeholder_text = "ABCD-EFGH"
+	_code.placeholder_text = "K7M-2QX"
 	_code.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_code.add_theme_font_size_override("font_size", 40)
 	_code.text = str(_settings.get_value("join", "last", ""))
