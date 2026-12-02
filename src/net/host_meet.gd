@@ -1,0 +1,104 @@
+class_name HostMeet
+extends RefCounted
+## The host's side of meeting up across the internet.
+##
+## The host pins a sealed note on its notice board saying where it can be
+## reached (its public address, and its addresses on the local network), and
+## watches the joiners' board. When a joiner writes where it is coming from,
+## the host fires a few packets that way. They are not expected to arrive:
+## their job is to make the host's own router expect traffic from that
+## address, so the joiner's connection is let through ("hole punching").
+##
+## The board is anything with post(), listen(), take() and close(); the real
+## one talks to a public message service, the tests use one in memory.
+
+enum State { OFF, STARTING, OPEN, FAILED }
+
+## Seconds to keep aiming packets at a joiner.
+const PUNCH_SECONDS := 10.0
+
+var state: State = State.OFF
+var code: String = ""
+var problem: String = ""
+
+var _board: Object
+var _note: Dictionary = {}
+var _targets: Array = []  # [ip, port, seconds left, seconds until next packet]
+var _seen: Dictionary = {}
+var _posted: bool = false
+var _posting: bool = false
+var _listening: bool = false
+
+
+## `public` is {ip, port} as the internet sees the game's port, or {} if unknown.
+## `local` is a list of [ip, port] on the local network.
+func start(board: Object, public: Dictionary, local: Array, p_code: String = "") -> void:
+	_board = board
+	code = p_code if p_code != "" else RoomCode.make()
+	_note = {"jb": 1, "lan": local}
+	if not public.is_empty():
+		_note["pub"] = [public["ip"], public["port"]]
+	_board.listen(RoomCode.topic(code, "join"))
+	_pin()
+	state = State.STARTING
+
+
+## Advances by `delta` seconds. Returns the [ip, port] pairs to aim a packet at now.
+func tick(delta: float) -> Array:
+	var fire: Array = []
+	if state == State.OFF:
+		return fire
+	for ev: Array in _board.take():
+		match ev[0]:
+			"message":
+				var data := RoomCode.open(code, ev[2])
+				var pub: Variant = data.get("pub")
+				if pub is Array and pub.size() == 2 and str(pub[0]).is_valid_ip_address():
+					var key := "%s:%d" % [pub[0], int(pub[1])]
+					# The same joiner writes more than once in case a note is missed.
+					if _seen.has(key):
+						_seen[key][2] = PUNCH_SECONDS
+					else:
+						var target := [str(pub[0]), int(pub[1]), PUNCH_SECONDS, 0.0]
+						_seen[key] = target
+						_targets.append(target)
+			"error":
+				problem = str(ev[1])
+				state = State.FAILED
+				_listening = false
+				_posting = false
+			"posted":
+				_posted = true
+				_posting = false
+			"listening":
+				_listening = true
+				if not _posted and not _posting:
+					_pin()  # the first try was made with no connection
+	if _posted and _listening and state != State.OPEN:
+		state = State.OPEN
+		problem = ""
+	for target: Array in _targets:
+		target[2] -= delta
+		target[3] -= delta
+		if target[3] <= 0.0 and target[2] > 0.0:
+			target[3] = 0.2
+			fire.append([target[0], target[1]])
+	_targets = _targets.filter(func(t: Array) -> bool: return t[2] > 0.0)
+	for key: String in _seen.keys():
+		if _seen[key][2] <= 0.0:
+			_seen.erase(key)
+	return fire
+
+
+func _pin() -> void:
+	_posting = true
+	_board.post(RoomCode.topic(code, "host"), RoomCode.seal(code, _note), true)
+
+
+## Takes the note down, so someone trying the code later is told the game has gone.
+func close() -> void:
+	if state == State.OFF:
+		return
+	state = State.OFF
+	_board.post(RoomCode.topic(code, "host"), RoomCode.seal(code, {"jb": 1, "closed": true}), true)
+	_board.close()

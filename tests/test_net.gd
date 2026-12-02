@@ -471,6 +471,234 @@ func test_a_host_alone_can_start_and_a_latecomer_walks_straight_in() -> void:
 	check(late.lobby.is_empty() or late.lobby["phase"] == NetProto.Phase.PLAYING, "without being shown a lobby")
 
 
+# --- Meeting up across the internet ---------------------------------------------
+
+## Stands in for the public message service: notice boards kept in memory.
+class FakeService:
+	extends RefCounted
+	var kept: Dictionary = {}
+	var boards: Array = []
+	var online: bool = true
+	var posts: int = 0
+
+
+class FakeBoard:
+	extends RefCounted
+	var svc: FakeService
+	var events: Array = []
+	var listening: String = ""
+
+	func _init(service: FakeService) -> void:
+		svc = service
+		svc.boards.append(self)
+
+	func post(topic: String, text: String, keep: bool) -> void:
+		if not svc.online:
+			events.append(["error", "offline"])
+			return
+		svc.posts += 1
+		if keep:
+			svc.kept[topic] = text
+		for b: FakeBoard in svc.boards:
+			if b.listening == topic:
+				b.events.append(["message", topic, text])
+		events.append(["posted", topic])
+
+	func ask(topic: String) -> void:
+		events.append(["asked", topic, svc.kept.get(topic, "") if svc.online else "", svc.online])
+
+	func listen(topic: String) -> void:
+		listening = topic
+		events.append(["listening", topic] if svc.online else ["error", "offline"])
+
+	func take() -> Array:
+		var out := events
+		events = []
+		return out
+
+	func close() -> void:
+		listening = ""
+
+
+func test_game_codes_are_short_and_say_nothing_about_the_host() -> void:
+	var code := RoomCode.make()
+	check(code.length() == 6, "six characters: %s" % code)
+	var legal := true
+	for ch in code:
+		if JoinCode.ALPHABET.find(ch) < 0:
+			legal = false
+	check(legal, "from the easy-to-read alphabet")
+	check(RoomCode.make() != RoomCode.make() or RoomCode.make() != RoomCode.make(), "and random")
+	check(RoomCode.pretty("K7M2QX") == "K7M-2QX", "shown in two groups")
+	check(RoomCode.clean(" k7m-2qx ") == "K7M2QX" and RoomCode.clean("k7m 2qx") == "K7M2QX", "typed in lower case with a dash or spaces it is understood")
+	check(RoomCode.clean("K7M2Q") == "" and RoomCode.clean("K7M2Q0") == "", "five characters or a zero are not a game code")
+	var host_board := RoomCode.topic("K7M2QX", "host")
+	check(host_board != RoomCode.topic("K7M2QX", "join"), "host and joiners write on different boards")
+	check(not host_board.contains("K7M2QX") and host_board.length() <= 64, "the board name does not contain the code")
+	var t := JoinCode.parse_target("k7m-2qx")
+	check(t["ok"] and t.get("room", "") == "K7M2QX", "the join box recognises one")
+	t = JoinCode.parse_target(JoinCode.encode("10.0.0.7"))
+	check(t["ok"] and not t.has("room") and t["host"] == "10.0.0.7", "and still takes the longer address codes")
+
+
+func test_notes_can_only_be_read_with_the_code() -> void:
+	var sealed := RoomCode.seal("K7M2QX", {"jb": 1, "pub": ["203.0.113.5", 27815]})
+	check(not sealed.contains("203"), "the address is not readable in what is sent")
+	var back := RoomCode.open("K7M2QX", sealed)
+	check(back.get("pub", []) == ["203.0.113.5", 27815.0] or back.get("pub", []) == ["203.0.113.5", 27815], "the right code opens it: %s" % str(back))
+	check(RoomCode.open("K7M2QY", sealed).is_empty(), "another code does not")
+	check(RoomCode.open("K7M2QX", "not a note at all").is_empty(), "rubbish is ignored")
+	check(RoomCode.open("K7M2QX", "").is_empty(), "so is nothing")
+	check(RoomCode.seal("K7M2QX", {"jb": 1}) != RoomCode.seal("K7M2QX", {"jb": 1}), "the same note never looks the same twice")
+
+
+func test_host_and_joiner_find_each_other_through_the_meeting_point() -> void:
+	var svc := FakeService.new()
+	var host := HostMeet.new()
+	host.start(FakeBoard.new(svc), {"ip": "203.0.113.5", "port": 27815}, [["192.168.1.20", 27815]])
+	check(host.tick(0.016).is_empty() and host.state == HostMeet.State.OPEN, "the host's code is live")
+
+	var joiner := JoinMeet.new()
+	joiner.start(FakeBoard.new(svc), host.code, {"ip": "198.51.100.7", "port": 40123})
+	joiner.tick(0.016)
+	check(joiner.state == JoinMeet.State.FOUND, "the joiner found the game (%s)" % joiner.problem)
+	check(joiner.candidates == [["203.0.113.5", 27815]], "and was told to try the host's public address: %s" % str(joiner.candidates))
+
+	var fired: Array = host.tick(0.016)
+	check(fired == [["198.51.100.7", 40123]], "the host aims a packet at where the joiner is coming from: %s" % str(fired))
+	var shots := 0
+	var seconds := 0.0
+	var last_shot := 0.0
+	while seconds < 14.0:
+		seconds += 1.0 / 60.0
+		joiner.tick(1.0 / 60.0)
+		if seconds > 1.0 and seconds < 1.05:
+			joiner.close()  # as the game does once it is connected
+		var now: Array = host.tick(1.0 / 60.0)
+		if not now.is_empty():
+			shots += now.size()
+			last_shot = seconds
+	check(shots > 30 and shots < 120, "and keeps doing so a few times a second (%d packets)" % shots)
+	check(last_shot > 8.0 and last_shot < 13.5, "for about ten seconds, then stops (last at %.1f s)" % last_shot)
+	check(svc.posts == 2, "all with one note each (%d)" % svc.posts)
+	# A joiner who is not in yet writes again in case a note went missing, but only twice.
+	var slow := JoinMeet.new()
+	slow.start(FakeBoard.new(svc), host.code, {"ip": "198.51.100.9", "port": 40999})
+	var before := svc.posts
+	for i in 20 * 60:
+		slow.tick(1.0 / 60.0)
+	check(svc.posts - before == 3, "a joiner still waiting writes three notes in all, then stops (%d)" % (svc.posts - before))
+
+
+func test_two_players_behind_one_router_are_pointed_at_the_local_address() -> void:
+	var svc := FakeService.new()
+	var host := HostMeet.new()
+	host.start(FakeBoard.new(svc), {"ip": "203.0.113.5", "port": 27815}, [["192.168.1.20", 27815]])
+	host.tick(0.016)
+	var joiner := JoinMeet.new()
+	joiner.start(FakeBoard.new(svc), host.code, {"ip": "203.0.113.5", "port": 51000})
+	joiner.tick(0.016)
+	check(joiner.candidates.size() == 2 and joiner.candidates[0] == ["192.168.1.20", 27815], "local address first: %s" % str(joiner.candidates))
+	# A joiner who could not work out its own address tries both as well.
+	var blind := JoinMeet.new()
+	blind.start(FakeBoard.new(svc), host.code, {})
+	blind.tick(0.016)
+	check(blind.state == JoinMeet.State.FOUND and blind.candidates.size() == 2, "a joiner with no public address still gets both to try")
+
+
+func test_joining_fails_with_a_reason() -> void:
+	var svc := FakeService.new()
+	var nobody := JoinMeet.new()
+	nobody.start(FakeBoard.new(svc), "AAAAAA", {"ip": "198.51.100.7", "port": 40123})
+	nobody.tick(0.016)
+	check(nobody.state == JoinMeet.State.FAILED and nobody.problem.contains("No game was found"), "a code nobody is hosting: %s" % nobody.problem)
+
+	var host := HostMeet.new()
+	host.start(FakeBoard.new(svc), {"ip": "203.0.113.5", "port": 27815}, [])
+	host.tick(0.016)
+	var code := host.code
+	host.close()
+	var late := JoinMeet.new()
+	late.start(FakeBoard.new(svc), code, {"ip": "198.51.100.7", "port": 40123})
+	late.tick(0.016)
+	check(late.state == JoinMeet.State.FAILED and late.problem.contains("has ended"), "a game that has closed: %s" % late.problem)
+
+	svc.online = false
+	var cut_off := JoinMeet.new()
+	cut_off.start(FakeBoard.new(svc), code, {})
+	cut_off.tick(0.016)
+	check(cut_off.state == JoinMeet.State.FAILED and cut_off.problem.contains("Could not reach"), "no internet: %s" % cut_off.problem)
+
+
+func test_a_host_that_starts_offline_recovers_when_the_connection_returns() -> void:
+	var svc := FakeService.new()
+	svc.online = false
+	var board := FakeBoard.new(svc)
+	var host := HostMeet.new()
+	host.start(board, {}, [["192.168.1.20", 27815]])
+	host.tick(0.016)
+	check(host.state == HostMeet.State.FAILED and host.problem != "", "it says the code is not working yet")
+	svc.online = true
+	board.events.append(["listening", board.listening])  # the board reconnects by itself
+	host.tick(0.016)
+	host.tick(0.016)
+	check(host.state == HostMeet.State.OPEN, "and pins its note as soon as it can")
+	check(svc.kept.has(RoomCode.topic(host.code, "host")), "so the code now works")
+
+
+func test_stun_answers_are_read_correctly() -> void:
+	var req := StunProbe.request()
+	var bytes: PackedByteArray = req[0]
+	check(bytes.size() == 20 and bytes[0] == 0 and bytes[1] == 1, "a request is a 20 byte binding request")
+	# An answer saying "you are 203.0.113.5 port 51700", in the scrambled form servers use.
+	var b := StreamPeerBuffer.new()
+	b.big_endian = true
+	b.put_u16(0x0101)
+	b.put_u16(12)
+	b.put_u32(StunProbe.MAGIC)
+	b.put_data(req[1])
+	b.put_u16(0x0020)
+	b.put_u16(8)
+	b.put_u16(0x0001)
+	b.put_u16(51700 ^ (StunProbe.MAGIC >> 16))
+	b.put_u32(((203 << 24) | (0 << 16) | (113 << 8) | 5) ^ StunProbe.MAGIC)
+	var got := StunProbe.parse(b.data_array, req[1])
+	check(got.get("ip", "") == "203.0.113.5" and got.get("port", 0) == 51700, "address and port come out right: %s" % str(got))
+	check(StunProbe.parse(b.data_array, StunProbe.request()[1]).is_empty(), "an answer to someone else's question is ignored")
+	check(StunProbe.parse(PackedByteArray([1, 2, 3]), req[1]).is_empty(), "so is a stray packet")
+
+
+func test_trying_several_addresses_ends_with_exactly_one_connection() -> void:
+	# Two places that both answer (as a host's local and public address can), and one that does not.
+	var one := EnetLink.new()
+	var two := EnetLink.new()
+	check(one.host(27961, "127.0.0.1") == OK and two.host(27962, "127.0.0.1") == OK, "two hosts on this PC")
+	var client := EnetLink.new()
+	check(client.open_client("127.0.0.1", 27963) == OK, "a client on a port of its choosing")
+	check(client.connect_many([["127.0.0.1", 27969], ["127.0.0.1", 27961], ["127.0.0.1", 27962]]) == OK, "trying three addresses")
+	var opened := 0
+	var closed := 0
+	var peers_at_hosts := 0
+	for i in 150:
+		OS.delay_msec(10)
+		for ev: Array in client.poll():
+			if ev[0] == EnetLink.OPENED:
+				opened += 1
+			elif ev[0] == EnetLink.CLOSED:
+				closed += 1
+		for h: EnetLink in [one, two]:
+			for ev: Array in h.poll():
+				if ev[0] == EnetLink.OPENED:
+					peers_at_hosts += 1
+				elif ev[0] == EnetLink.CLOSED:
+					peers_at_hosts -= 1
+	check(opened == 1 and closed == 0, "the client reports one connection, no failures (%d opened, %d closed)" % [opened, closed])
+	check(peers_at_hosts == 1, "and only one host is left holding it (%d)" % peers_at_hosts)
+	client.close()
+	one.close()
+	two.close()
+
+
 # --- Join codes ---------------------------------------------------------------
 
 func test_join_codes_round_trip() -> void:

@@ -48,7 +48,7 @@ static func encode(ip: String, port: int = NetProto.DEFAULT_PORT) -> String:
 static func decode(code: String) -> Dictionary:
 	var clean := code.to_upper().replace("-", "").replace(" ", "")
 	if clean.length() != 8 and clean.length() != 12:
-		return {"ok": false, "error": "A code is 8 or 12 letters and digits."}
+		return {"ok": false, "error": "A code is 6 letters and digits, like K7M-2QX."}
 	var bytes := PackedByteArray()
 	var acc := 0
 	var bits := 0
@@ -81,6 +81,11 @@ static func parse_target(text: String) -> Dictionary:
 		return {"ok": false, "error": "Type the code the host gave you."}
 	var looks_like_address := t.contains(".") or t.contains(":") or t.to_lower() == "localhost"
 	if not looks_like_address:
+		# Six characters is a game code (looked up at the meeting point); the
+		# longer ones are an address written out.
+		var room := RoomCode.clean(t)
+		if room != "":
+			return {"ok": true, "room": room}
 		return decode(t)
 	var host := t
 	var port := NetProto.DEFAULT_PORT
