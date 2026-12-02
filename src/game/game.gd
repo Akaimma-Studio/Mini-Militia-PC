@@ -61,7 +61,7 @@ func _ready() -> void:
 		# A fixed starting point, for automated runs that need a known place.
 		var index := clampi(int(options["spawn"]), 0, world.spawns.size() - 1)
 		me.pos = world.spawns[index] - Vector2(0.0, tuning.body_half_h)
-	var bot_count := clampi(int(options.get("bots", 3)), 0, BOT_NAMES.size())
+	var bot_count := clampi(int(options.get("bots", world.suggested_bots)), 0, BOT_NAMES.size())
 	for i in bot_count:
 		var id := local_id + 1 + i
 		sim.add_player(id, BOT_NAMES[i], true)
@@ -72,7 +72,7 @@ func _ready() -> void:
 	add_child(view)
 	view.setup(sim, local_id)
 	if options.has("zoom"):
-		var z := clampf(float(options["zoom"]), 0.5, 1.5)
+		var z := clampf(float(options["zoom"]), 0.15, 1.5)
 		view.camera.zoom = Vector2(z, z)
 
 	var hud_layer := CanvasLayer.new()

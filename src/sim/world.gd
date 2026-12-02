@@ -42,6 +42,11 @@ var props: Array[Dictionary] = []
 
 ## Feet positions.
 var spawns: Array[Vector2] = []
+## How many practice bots suit this map when none is asked for.
+var suggested_bots: int = 3
+## Places bots can use to change level when they cannot see their target:
+## each is {kind: "down" or "up", pos: Vector2}.
+var hints: Array[Dictionary] = []
 ## Each is {kind: StringName, item: StringName, pos: Vector2 (ground point), respawn: float}.
 var pickups: Array[Dictionary] = []
 
@@ -56,7 +61,7 @@ var teleporters: Array[Dictionary] = []
 var hazards: Array[Dictionary] = []
 ## {pos: Vector2 (ground point), health: float, respawn: float}
 var barrels: Array[Dictionary] = []
-## {rect: Rect2, health: float, respawn: float, slot: int}
+## {rect: Rect2, health: float, respawn: float, slot: int, style: String}
 var crates: Array[Dictionary] = []
 ## {from: Vector2, to: Vector2 (top-left corners), size: Vector2, speed: float, pause: float, phase: int, slot: int}
 var platforms: Array[Dictionary] = []
@@ -274,6 +279,37 @@ func step_top(box: Rect2) -> float:
 			for s in _dyn_buckets[b]:
 				if dyn_on[s] != 0 and box.intersects(dyn[s]) and dyn[s].position.y < best:
 					best = dyn[s].position.y
+	return best
+
+
+## The lowest underside among everything the box touches, or -INF if it
+## touches nothing. Used to slip under a small bump in a ceiling.
+func step_bottom(box: Rect2) -> float:
+	var best := -INF
+	var b0 := _bucket(box.position.x)
+	var b1 := _bucket(box.end.x)
+	for b in range(b0, b1 + 1):
+		for i in _buckets[b]:
+			var s := solids[i]
+			if box.intersects(s) and s.end.y > best:
+				best = s.end.y
+	if not _cols.is_empty():
+		var c0 := maxi(0, int(floor((box.position.x - _cx0) / COL_W)))
+		var c1 := mini(_cols.size() - 1, int(ceil((box.end.x - _cx0) / COL_W)) - 1)
+		var top := box.position.y
+		var bot := box.end.y
+		for c in range(c0, c1 + 1):
+			var iv := _cols[c]
+			var k := 0
+			while k < iv.size():
+				if iv[k] < bot and iv[k + 1] > top and iv[k + 1] > best:
+					best = iv[k + 1]
+				k += 2
+	if not dyn.is_empty():
+		for b in range(b0, b1 + 1):
+			for si in _dyn_buckets[b]:
+				if dyn_on[si] != 0 and box.intersects(dyn[si]) and dyn[si].end.y > best:
+					best = dyn[si].end.y
 	return best
 
 

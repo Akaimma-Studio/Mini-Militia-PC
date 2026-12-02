@@ -133,6 +133,29 @@ func test_no_stepping_up_without_headroom() -> void:
 	check(_unblocked(sim, p), "not wedged under the ceiling")
 
 
+func test_flying_along_a_ceiling_slips_under_small_bumps() -> void:
+	# A flat ceiling with its underside at y=700, and a 10 px bump hanging from it.
+	var sim := make_sim(flat_world([Rect2(200, 660, 1600, 40), Rect2(1000, 700, 60, 10)]))
+	var p := place(sim, 1, 400.0, 760.0)
+	p.on_ground = false
+	var f := InputFrame.new()
+	f.jet = true
+	f.move_x = 1.0
+	var blocked := false
+	for i in seconds(sim, 3.0):
+		sim.step({1: f})
+		if sim.world.box_blocked(p.box(sim.tuning).grow(-0.01)):
+			blocked = true
+	check(p.pos.x > 1300.0, "the bump did not stop the flight, x=%.1f" % p.pos.x)
+	check(not blocked, "and the player was never inside it")
+	# A real obstacle hanging from the ceiling still stops you.
+	var sim2 := make_sim(flat_world([Rect2(200, 660, 1600, 40), Rect2(1000, 700, 60, 60)]))
+	var q := place(sim2, 1, 400.0, 760.0)
+	q.on_ground = false
+	run(sim2, seconds(sim2, 3.0), {1: f})
+	check(q.pos.x < 1000.0, "a 60 px block is not a bump, x=%.1f" % q.pos.x)
+
+
 func test_bullet_stops_on_a_slope_with_a_tilted_normal() -> void:
 	var w := _ramp_world()
 	# Fire level at the ramp face from the left.

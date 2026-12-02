@@ -290,27 +290,51 @@ func _spawn(p: PlayerState) -> void:
 	events.append({"type": &"spawned", "id": p.id, "pos": p.pos})
 
 
-## Picks the spawn point furthest from every living opponent.
+## Picks where to come back in: safely away from every living opponent, but
+## as near to the fighting as that allows, so a big map does not mean a long
+## empty walk. Falls back to the furthest point when nowhere is safe.
 func _pick_spawn(p: PlayerState) -> Vector2:
 	if world.spawns.is_empty():
 		return world.bounds.get_center()
-	var best := world.spawns[0]
-	var best_score := -1.0
 	var any_enemy := false
-	for s in world.spawns:
-		var nearest := INF
+	var nearest: Array[float] = []
+	var free: Array[int] = []
+	var hw := tuning.body_half_w
+	var hh := tuning.body_half_h
+	for i in world.spawns.size():
+		var s := world.spawns[i]
+		# A crate or a platform may be sitting on this spot right now.
+		if not world.box_blocked(Rect2(s.x - hw + 0.01, s.y - hh * 2.0 + 0.01, hw * 2.0 - 0.02, hh * 2.0 - 0.02)):
+			free.append(i)
+		var d := INF
 		for id in order:
 			var q: PlayerState = players[id]
 			if q == p or not q.alive:
 				continue
 			any_enemy = true
-			nearest = minf(nearest, q.pos.distance_squared_to(s))
-		if nearest > best_score:
-			best_score = nearest
-			best = s
+			d = minf(d, q.pos.distance_to(s))
+		nearest.append(d)
+	if free.is_empty():
+		for i in world.spawns.size():
+			free.append(i)
 	if not any_enemy:
-		return world.spawns[rng.randi_range(0, world.spawns.size() - 1)]
-	return best
+		return world.spawns[free[rng.randi_range(0, free.size() - 1)]]
+
+	var closest_safe := INF
+	for i in free:
+		if nearest[i] >= tuning.spawn_safe_dist:
+			closest_safe = minf(closest_safe, nearest[i])
+	if closest_safe == INF:
+		var best := free[0]
+		for i in free:
+			if nearest[i] > nearest[best]:
+				best = i
+		return world.spawns[best]
+	var options: Array[int] = []
+	for i in free:
+		if nearest[i] >= tuning.spawn_safe_dist and nearest[i] <= closest_safe + tuning.spawn_band:
+			options.append(i)
+	return world.spawns[options[rng.randi_range(0, options.size() - 1)]]
 
 
 func _restart_match() -> void:

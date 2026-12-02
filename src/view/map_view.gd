@@ -37,6 +37,11 @@ const LOG_LOW := Color("5f442b")
 const IRON := Color("3b3a44")
 const NAIL := Color("4a3626")
 const VOID := Color("2a1f22")
+const STONEWORK := Color("aaa59b")
+const STONEWORK_LOW := Color("77726b")
+const LEAF := Color("3f8f4f")
+const LEAF_LIGHT := Color("6fc061")
+const ROPE := Color("c9a66b")
 const FLOWERS: Array[Color] = [Color("ffe066"), Color("ff8fab"), Color("ffffff")]
 
 ## Rectangles up to this tall are timber walkways.
@@ -106,9 +111,18 @@ func _ready() -> void:
 				_build_timber(mb, world.solids[i], i)
 			"fort":
 				_build_fort(mb, world.solids[i], i)
+			"stone":
+				_build_stone(mb, world.solids[i], i)
 	for p in world.props:
-		if p["kind"] == "post":
-			_build_post(mb, p["pos"], float(p.get("h", 120.0)))
+		match str(p["kind"]):
+			"post":
+				_build_post(mb, p["pos"], float(p.get("h", 120.0)))
+			"tree":
+				_build_tree(mb, p["pos"], float(p.get("h", 190.0)))
+			"rope":
+				_build_rope(mb, _pt(p["a"]), _pt(p["b"]), float(p.get("sag", 40.0)))
+			"rail":
+				_build_rail(mb, _pt(p["a"]), _pt(p["b"]))
 
 	# Turf and the things growing in it go on last.
 	for i in world.map_solid_count:
@@ -514,6 +528,91 @@ func _build_fort(mb: MeshBuilder, r: Rect2, _index: int) -> void:
 		while by < y + h - 10.0:
 			mb.rect(Rect2(x, by, w, 6.0), IRON)
 			by += 84.0
+
+
+## Old masonry: courses of blocks with staggered joints.
+func _build_stone(mb: MeshBuilder, r: Rect2, index: int) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 6000 + index * 29
+	mb.rect_v(r, STONEWORK, STONEWORK_LOW)
+	var row := 0
+	var y := r.position.y + 22.0
+	while y < r.end.y - 4.0:
+		mb.line(Vector2(r.position.x, y), Vector2(r.end.x, y), 2.0, Color(0, 0, 0, 0.3))
+		y += 22.0
+		row += 1
+	y = r.position.y
+	row = 0
+	while y < r.end.y - 4.0:
+		var x := r.position.x + (17.0 if row % 2 == 0 else 34.0)
+		while x < r.end.x - 4.0:
+			mb.line(Vector2(x, y), Vector2(x, minf(y + 22.0, r.end.y)), 2.0, Color(0, 0, 0, 0.3))
+			x += 34.0
+		y += 22.0
+		row += 1
+	mb.rect(Rect2(r.position.x, r.position.y, r.size.x, 4.0), Color(1, 1, 1, 0.25))
+	# Moss creeping over the top course
+	var mx := r.position.x + rng.randf_range(0.0, 14.0)
+	while mx < r.end.x - 6.0:
+		if rng.randf() < 0.55:
+			mb.circle(Vector2(mx, r.position.y + 2.0), rng.randf_range(4.0, 7.0), GRASS_DARK, 8)
+		mx += 14.0
+
+
+## A leafy tree rooted at the ground point `at`. Scenery only.
+func _build_tree(mb: MeshBuilder, at: Vector2, height: float) -> void:
+	var trunk := height * 0.5
+	mb.rect(Rect2(at.x - 11.0, at.y - trunk, 22.0, trunk + 4.0), OUTLINE)
+	mb.rect_v(Rect2(at.x - 8.0, at.y - trunk, 16.0, trunk + 4.0), LOG, LOG_LOW)
+	var top := at + Vector2(0.0, -trunk)
+	var lumps: Array[Vector3] = [
+		Vector3(-height * 0.26, -height * 0.12, height * 0.24), Vector3(height * 0.26, -height * 0.14, height * 0.24),
+		Vector3(0.0, -height * 0.34, height * 0.28), Vector3(-height * 0.1, -height * 0.02, height * 0.2),
+		Vector3(height * 0.12, -height * 0.04, height * 0.2),
+	]
+	for l in lumps:
+		mb.circle(top + Vector2(l.x, l.y), l.z + 4.0, OUTLINE, 18)
+	for l in lumps:
+		mb.circle(top + Vector2(l.x, l.y), l.z, LEAF, 18)
+	for l in lumps:
+		mb.circle(top + Vector2(l.x - l.z * 0.22, l.y - l.z * 0.22), l.z * 0.55, LEAF_LIGHT, 14)
+
+
+## A rope hanging between two points.
+func _build_rope(mb: MeshBuilder, a: Vector2, b: Vector2, sag: float) -> void:
+	var prev := a
+	for s in range(1, 25):
+		var u := float(s) / 24.0
+		var cur := a.lerp(b, u) + Vector2(0.0, sin(u * PI) * sag)
+		mb.line(prev, cur, 6.0, OUTLINE)
+		prev = cur
+	prev = a
+	for s in range(1, 25):
+		var u := float(s) / 24.0
+		var cur := a.lerp(b, u) + Vector2(0.0, sin(u * PI) * sag)
+		mb.line(prev, cur, 2.5, ROPE)
+		prev = cur
+	for end: Vector2 in [a, b]:
+		mb.rect(Rect2(end.x - 7.0, end.y - 6.0, 14.0, 64.0), OUTLINE)
+		mb.rect_v(Rect2(end.x - 4.5, end.y - 4.0, 9.0, 60.0), LOG, LOG_LOW)
+
+
+## Cart track: two rails on sleepers.
+func _build_rail(mb: MeshBuilder, a: Vector2, b: Vector2) -> void:
+	var x := minf(a.x, b.x)
+	var end := maxf(a.x, b.x)
+	var sx := x + 10.0
+	while sx < end:
+		mb.rect(Rect2(sx, a.y + 20.0, 10.0, 7.0), WOOD_LOW)
+		sx += 34.0
+	mb.rect(Rect2(x, a.y + 17.0, end - x, 4.0), IRON)
+
+
+func _pt(v: Variant) -> Vector2:
+	if v is Vector2:
+		return v
+	var arr: Array = v
+	return Vector2(arr[0], arr[1])
 
 
 ## A timber upright from the ground point `at`, drawn behind the characters.

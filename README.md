@@ -3,7 +3,7 @@
 A 2.5D jetpack arena shooter for Windows PC, built for keyboard and mouse. Side-view combat, fuel-limited
 flight, small vertical arenas, weapons to fight over. Original code, art, sound and maps; built with Godot 4.
 
-![Riding the lift to the top of Burrow Hill](docs/screenshot.png)
+![The second hill and its keep on Burrow Hill](docs/screenshot.png)
 
 **Status: Milestone 2 of 5.** You play rounds against practice bots on three maps with six guns, grenades, melee,
 pickups, headshots and sound. Online multiplayer, menus and more maps are not built yet; see
@@ -29,7 +29,7 @@ Double-click `play.bat`, or from this folder:
 .\play.bat
 ```
 
-The game opens fullscreen on the Burrow Hill map in a round against three bots; first to 15 kills wins, then a
+The game opens fullscreen on the Burrow Hill map in a round against five bots; first to 15 kills wins, then a
 new round starts.
 Options go after the script name:
 
@@ -39,7 +39,7 @@ Options go after the script name:
 
 | Option | Meaning | Default |
 | --- | --- | --- |
-| `--bots=N` | Number of practice bots, 0 to 7 | 3 |
+| `--bots=N` | Number of practice bots, 0 to 7 | the map's own suggestion (5 on Burrow Hill) |
 | `--skill=X` | Bot skill from 0 (easy) to 1 (hard) | 0.45 |
 | `--kills=N` | Kills to win a round; 0 plays forever | 15 |
 | `--map=ID` | `burrow` (the hill fortress), `ridgeback` or `pinecrest` | burrow |
@@ -80,29 +80,41 @@ screen is part of Milestone 5.
 
 ![The whole of Burrow Hill](docs/map-burrow.png)
 
-**Burrow Hill** is the main map: one big hill you fight over, around and through.
+**Burrow Hill** is the main map, about five screens wide and two and a half high, on three levels.
 
-- A tunnel runs the whole way through its base, opening into a bunker room in the middle.
-- A lift in the central shaft joins the bunker, a cave room on each side, and the summit.
-- A two-storey log tower stands on the summit, with the sniper rifle on its roof.
-- A lava pit lies at each foot of the hill, with a ferry platform across it and a small fort beyond.
+- **West:** a fort behind a trench, a watchtower, broken stone walls and trees.
+- **The main hill:** a tunnel right through its base into a bunker room, a cave room on each side, a log
+  tower on the summit, and a lift that runs from the summit down through the bunker to the mine.
+- **The ravine:** a deep cut between the two hills, crossed by a rope bridge whose planks can be shot out.
+- **The second hill:** smaller and steeper, with its own tunnel and room and a stone keep on top.
+- **East:** more ruins, a lava pit with a ferry, and the east fort.
+- **The mine, underneath:** galleries under both hills, a lava river crossed by mine carts and stepping
+  stones, drop shafts down from the tunnels, and a small lift in the ravine.
+- **The sky, overhead:** three rock islands and two airships that drift between them. The sniper rifle is
+  on the highest island; the rocket launcher is down in the mine.
+
+A minimap in the top-left corner shows the terrain, the lava, weapons lying around, everyone's position and
+the part of the map you are looking at. You respawn a safe distance from enemies but close to the fighting.
+The map asks for five bots by default.
 
 Things on the map that do something:
 
 | Thing | What it does |
 | --- | --- |
-| Launch pad (glowing cyan plate) | Throws you across the map. One at each foot of the hill, one on each fort roof |
+| Launch pad (glowing cyan plate) | Throws you across the map: at the hill feet, on terraces and fort roofs, and out of the ravine |
 | Boost ring (gold ring in the air) | Fly through it for a burst of speed along the way you are going |
-| Teleporter (framed doorway) | Steps you through to its twin: each fort is linked to the far-side cave room |
-| Lift and ferries | Ride them. They wait rather than crush if someone is in the way |
+| Teleporter (framed doorway) | Steps you through to its twin: west fort to the second hill, east fort to the main hill, mine to the sky |
+| Lifts, ferry, mine carts, airships | Ride them. They wait rather than crush if someone is in the way |
+| Bridge plank | Holds you until someone shoots it out; it comes back after a while |
 | Red barrel | Explodes when shot or blasted, and sets off the next one. The kill is yours |
 | Crate | Cover until it is shot apart; it comes back after a while |
 | Lava | Kills. Knock someone in within a few seconds of hitting them and the kill is yours |
 
-**Ridgeback** (floating rocks and a tunnelled ridge) and **Pinecrest** (flat walkways) are still there:
+**Ridgeback** (floating rocks and a tunnelled ridge) and **Pinecrest** (flat walkways) are smaller maps:
 `.\play.bat --map=ridgeback`.
 
-Slopes can be walked up to 45 degrees; anything steeper needs the jetpack. Low kerbs are stepped over.
+Slopes can be walked up to 45 degrees; anything steeper needs the jetpack. Low kerbs are stepped over, and
+when flying along a cave roof you slip under small bumps instead of catching on them.
 
 ## How combat works
 
@@ -152,7 +164,7 @@ tweaks. Each one is a short recipe that is easy to change, and loudness per soun
 
 Runs without opening a window and exits non-zero on failure. Two parts:
 
-- **Simulation tests** (`tests/`, 109 checks): movement, jumping, jetpack and fuel; walking up and down
+- **Simulation tests** (`tests/`, 112 checks): movement, jumping, jetpack and fuel; walking up and down
   slopes, kerbs, steep faces and thin rock; caves; launch pads, rings, teleporters, hazards, barrels, crates
   and moving platforms; fire rate, magazines and
   reloads; head and body hits, range falloff, crouching; every weapon class, switching, reserve ammo;
@@ -226,6 +238,10 @@ Used by the tests and for taking screenshots. They never grab the mouse and are 
 | `--no-grab` | Leave the mouse cursor free |
 | `--spawn=N` | Start at spawn point N instead of the usual choice |
 | `--tour` | Visit every kind of interactive object in turn, report what happened, and exit |
+
+Two more tools for anyone changing a map or the bots, run from Git Bash:
+`tools/godot.sh --headless -s res://tools/bot_report.gd -- --map=burrow` plays bot-only matches and reports
+kills, weapons used and time spent on each level; `tools/bot_trace.gd` prints what each bot is doing.
 | `--sound` | Keep sound on during an automated run |
 | `--shots=DIR --shot-every=N` | Save a PNG every N ticks into DIR |
 | `--quit-after=N` | Exit after N ticks (60 per second) |

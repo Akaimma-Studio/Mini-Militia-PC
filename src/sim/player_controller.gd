@@ -118,9 +118,16 @@ static func step(p: PlayerState, inp: InputFrame, world: World, t: Tuning, dt: f
 				var ahead := world.step_top(Rect2(lead, top - 40.0, 12.0, 39.9))
 				var too_steep := ahead != INF and top - ahead > 12.0 * t.max_walk_slope
 				var room := not world.box_blocked(Rect2(nx - hw, top - hh * 2.0, hw * 2.0, hh * 2.0))
+				# Or is it only a bump in the ceiling that the body can slip under?
+				var dip := world.step_bottom(body) - (p.pos.y - hh)
+				var duck := not was_on_ground and dip > 0.0 and dip <= t.step_height \
+						and not world.box_blocked(Rect2(nx - hw, p.pos.y - hh + dip, hw * 2.0, hh * 2.0))
 				if rise > 0.0 and rise <= t.step_height and not too_steep and room:
 					p.pos.x = nx
 					p.pos.y = top - hh
+				elif duck:
+					p.pos.x = nx
+					p.pos.y += dip
 				else:
 					p.pos.x = world.resolve_x(p.pos.y, hw, hh, nx, going_right)
 					p.vel.x = 0.0

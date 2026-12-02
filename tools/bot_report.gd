@@ -28,6 +28,10 @@ func _init() -> void:
 		var used := {}
 		var underground := 0
 		var alive_ticks := 0
+		var zones := {"sky": 0, "surface": 0, "mine": 0}
+		var mid_y := world.bounds.position.y + world.bounds.size.y
+		var sky_line := world.bounds.position.y + world.bounds.size.y * 0.34
+		var mine_line := world.bounds.position.y + world.bounds.size.y * 0.85
 		var self_inflicted := 0
 		for i in seconds * tuning.tick_rate:
 			var inputs := {}
@@ -47,6 +51,12 @@ func _init() -> void:
 				if not p.alive:
 					continue
 				alive_ticks += 1
+				if p.pos.y < sky_line:
+					zones["sky"] += 1
+				elif p.pos.y > mine_line:
+					zones["mine"] += 1
+				else:
+					zones["surface"] += 1
 				for cave in world.caves:
 					if Geometry2D.is_point_in_polygon(p.pos, cave):
 						underground += 1
@@ -56,4 +66,7 @@ func _init() -> void:
 			total += int(by_weapon[k])
 		print("%s seed %d: %d deaths in %d s (%d self-inflicted) %s" % [map_id, match_seed, total, seconds, self_inflicted, str(by_weapon)])
 		print("    underground %.0f%% of the time; used: %s" % [100.0 * underground / maxf(1.0, alive_ticks), str(used)])
+		print("    time by level: sky %.0f%%, surface %.0f%%, mine %.0f%%" % [
+			100.0 * zones["sky"] / maxf(1.0, alive_ticks), 100.0 * zones["surface"] / maxf(1.0, alive_ticks),
+			100.0 * zones["mine"] / maxf(1.0, alive_ticks)])
 	quit()

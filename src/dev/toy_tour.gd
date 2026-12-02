@@ -104,9 +104,25 @@ func _run() -> void:
 			await RenderingServer.frame_post_draw
 			get_viewport().get_texture().get_image().save_png(str(game.options["shots"]).path_join("5_barrel.png"))
 
+	for i in w.crates.size():
+		if w.crates[i].get("style", "crate") != "plank":
+			continue
+		var plank: Rect2 = w.crates[i]["rect"]
+		_put(Vector2(plank.get_center().x, plank.position.y))
+		await _ticks(20)
+		var stood := me.on_ground
+		game.sim._damage_crate(i, 999.0, game.local_id)
+		await _ticks(14)
+		print("%s  tour :: a bridge plank holds, then drops the player when broken (stood=%s, falling=%s)" % [
+			"ok   " if stood and not me.on_ground else "FAIL ", stood, not me.on_ground])
+		if game.options.has("shots"):
+			await RenderingServer.frame_post_draw
+			get_viewport().get_texture().get_image().save_png(str(game.options["shots"]).path_join("7_bridge.png"))
+		break
+
 	if not w.hazards.is_empty():
 		var h: Rect2 = w.hazards[0]["rect"]
-		_put(Vector2(h.get_center().x, h.position.y - 120.0))
+		_put(Vector2(h.get_center().x, h.position.y + 50.0))
 		await _ticks(40)
 		print("%s  tour :: lava kills (alive=%s)" % ["ok   " if not me.alive else "FAIL ", me.alive])
 		if game.options.has("shots"):

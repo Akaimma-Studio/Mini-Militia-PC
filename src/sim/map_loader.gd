@@ -17,8 +17,11 @@ extends RefCounted
 ##   teleporters  [{a, b, size?, delay?}, ...]                 paired doors
 ##   hazards      [{rect, kill?, damage?, interval?, kind?}, ...]
 ##   barrels      [{pos, health?, respawn?}, ...]
-##   crates       [{pos, size?, health?, respawn?, raise?}, ...]
-##   platforms    [{from, to, size?, speed?, pause?, phase?}, ...]  from/to are top-left corners
+##   crates       [{pos, size?, health?, respawn?, style?} or {rect, ...}, ...]   style: crate, plank
+##   platforms    [{from, to, size?, speed?, pause?, phase?, style?}, ...]  from/to are top-left corners;
+##                style: deck, cart, airship
+##   hints        [{kind: "down" or "up", pos}, ...]              where bots can change level
+##   bots         how many practice bots suit the map
 ##
 ## Rock shapes are rounded and roughened on load (add "raw" as the first
 ## element of a shape to keep it exactly as written). Anything that stands on
@@ -51,6 +54,9 @@ static func from_dict(data: Dictionary) -> World:
 	var b: Array = data.get("bounds", [0, 0, 1000, 1000])
 	w.bounds = Rect2(b[0], b[1], b[2], b[3])
 	w.horizon = float(data.get("horizon", w.bounds.end.y - 130.0))
+	w.suggested_bots = int(data.get("bots", 3))
+	for k: Dictionary in data.get("hints", []):
+		w.hints.append({"kind": str(k.get("kind", "down")), "pos": _vec(k["pos"])})
 	var base_seed := hash(w.id) & 0x7fffffff
 
 	for s: Array in data.get("solids", []):
@@ -129,14 +135,20 @@ static func _load_objects(w: World, data: Dictionary) -> void:
 			"respawn": float(k.get("respawn", 22.0)),
 		})
 	for k: Dictionary in data.get("crates", []):
-		var size := _vec(k.get("size", [52, 52]))
-		var at := _on_ground(w, _vec(k["pos"]), size.x * 0.5)
-		at.y -= float(k.get("raise", 0.0))  # for stacking one on another
-		var rect := Rect2(at.x - size.x * 0.5, at.y - size.y, size.x, size.y)
+		var rect: Rect2
+		if k.has("rect"):
+			# Placed exactly, not dropped to the ground: bridge planks and the like.
+			var r: Array = k["rect"]
+			rect = Rect2(r[0], r[1], r[2], r[3])
+		else:
+			var size := _vec(k.get("size", [52, 52]))
+			var at := _on_ground(w, _vec(k["pos"]), size.x * 0.5)
+			rect = Rect2(at.x - size.x * 0.5, at.y - size.y, size.x, size.y)
 		w.crates.append({
 			"rect": rect,
 			"health": float(k.get("health", 70.0)),
 			"respawn": float(k.get("respawn", 25.0)),
+			"style": str(k.get("style", "crate")),
 			"slot": w.add_dynamic(rect, rect),
 		})
 	for k: Dictionary in data.get("platforms", []):
@@ -149,6 +161,7 @@ static func _load_objects(w: World, data: Dictionary) -> void:
 			"speed": float(k.get("speed", 150.0)),
 			"pause": float(k.get("pause", 1.0)),
 			"phase": int(k.get("phase", 0)),
+			"style": str(k.get("style", "deck")),
 			"slot": w.add_dynamic(Rect2(from, size), sweep),
 		})
 

@@ -41,6 +41,8 @@
   "health_regen": 5,
   "health_regen_delay": 6,
   "respawn_delay": 3,
+  "spawn_safe_dist": 700,
+  "spawn_band": 600,
   "spawn_protection": 1.5,
 
   "crouch_speed_mult": 0.45,

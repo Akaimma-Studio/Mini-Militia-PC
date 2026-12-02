@@ -153,6 +153,35 @@ func test_respawn_picks_point_far_from_enemy() -> void:
 	check(a.alive, "killer unaffected")
 
 
+func test_respawn_is_safe_but_near_the_fight() -> void:
+	var w := World.new()
+	w.bounds = Rect2(0, 0, 6000, 1000)
+	w.spawns = [Vector2(500, 1000), Vector2(1500, 1000), Vector2(5500, 1000)]
+	w.seal_bounds()
+	var sim := make_sim(w)
+	var a := place(sim, 1, 300.0)
+	var b := place(sim, 2, 320.0)
+	for n in 6:
+		sim.apply_damage(b, 1000.0, 1, &"rifle", b.pos, Vector2.RIGHT)
+		while not b.alive:
+			sim.step({})
+		near(b.pos.x, 1500.0, 0.01, "not on top of the enemy (500) and not at the far end (5500)")
+		b.protect_left = 0.0
+	check(a.alive, "killer unaffected")
+
+
+func test_respawn_falls_back_to_the_furthest_point_when_nowhere_is_safe() -> void:
+	var sim := make_sim()
+	place(sim, 1, 900.0)
+	var b := place(sim, 2, 1000.0)
+	# Spawns are at 300 and 1700; the enemy at 900 is within the safe distance of neither... of one.
+	sim.tuning.spawn_safe_dist = 5000.0
+	sim.apply_damage(b, 1000.0, 1, &"rifle", b.pos, Vector2.RIGHT)
+	while not b.alive:
+		sim.step({})
+	near(b.pos.x, 1700.0, 0.01, "the furthest spawn is used when none is safe")
+
+
 func test_health_regenerates_after_delay() -> void:
 	var sim := make_sim()
 	var t := sim.tuning

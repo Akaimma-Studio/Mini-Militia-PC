@@ -125,13 +125,27 @@ func _draw_solid() -> void:
 
 	for i in w.platforms.size():
 		var r := _platform_rect(i)
-		_box(r, DECK)
-		Shapes.rect(self, Rect2(r.position.x, r.position.y, r.size.x, 5.0), DECK.lightened(0.35))
-		Shapes.rect(self, Rect2(r.position.x, r.end.y - 5.0, r.size.x, 5.0), DECK.darkened(0.3))
-		var sx := r.position.x + 8.0
-		while sx < r.end.x - 14.0:
-			Shapes.rect(self, Rect2(sx, r.position.y + 8.0, 10.0, 5.0), Color("f2c14e"))
-			sx += 22.0
+		var style: String = w.platforms[i].get("style", "deck")
+		if style == "airship":
+			_draw_airship(r, i)
+		elif style == "cart":
+			# A mine cart: a wooden bed on iron wheels.
+			for wx: float in [r.position.x + 22.0, r.end.x - 22.0]:
+				Shapes.disc(self, Vector2(wx, r.end.y + 6.0), 11.0, OUTLINE)
+				Shapes.disc(self, Vector2(wx, r.end.y + 6.0), 8.0, Color("4b5563"))
+				Shapes.disc(self, Vector2(wx, r.end.y + 6.0), 3.0, Color("9ca3af"))
+			_box(r, CRATE.darkened(0.2))
+			Shapes.rect(self, Rect2(r.position.x, r.position.y, r.size.x, 5.0), CRATE_LIGHT)
+			Shapes.rect(self, Rect2(r.position.x, r.position.y + 9.0, 6.0, r.size.y - 9.0), Color("4b5563"))
+			Shapes.rect(self, Rect2(r.end.x - 6.0, r.position.y + 9.0, 6.0, r.size.y - 9.0), Color("4b5563"))
+		else:
+			_box(r, DECK)
+			Shapes.rect(self, Rect2(r.position.x, r.position.y, r.size.x, 5.0), DECK.lightened(0.35))
+			Shapes.rect(self, Rect2(r.position.x, r.end.y - 5.0, r.size.x, 5.0), DECK.darkened(0.3))
+			var sx := r.position.x + 8.0
+			while sx < r.end.x - 14.0:
+				Shapes.rect(self, Rect2(sx, r.position.y + 8.0, 10.0, 5.0), Color("f2c14e"))
+				sx += 22.0
 
 	for i in w.pads.size():
 		var pad := w.pads[i]
@@ -182,6 +196,15 @@ func _draw_solid() -> void:
 			continue
 		var r: Rect2 = w.crates[i]["rect"]
 		var hurt := 1.0 - clampf(sim.crate_hp[i] / float(w.crates[i]["health"]), 0.0, 1.0)
+		if w.crates[i].get("style", "crate") == "plank":
+			# A bridge plank: a board with a nail at each end.
+			_box(r, CRATE.darkened(0.1 + hurt * 0.25))
+			Shapes.rect(self, Rect2(r.position.x, r.position.y, r.size.x, 4.0), CRATE_LIGHT)
+			Shapes.disc(self, Vector2(r.position.x + 7.0, r.get_center().y + 1.0), 2.2, OUTLINE)
+			Shapes.disc(self, Vector2(r.end.x - 7.0, r.get_center().y + 1.0), 2.2, OUTLINE)
+			if hurt > 0.4:
+				_line(Vector2(r.get_center().x - 6.0, r.position.y), Vector2(r.get_center().x + 4.0, r.end.y), 2.5, OUTLINE)
+			continue
 		_box(r, CRATE)
 		Shapes.rect(self, r.grow(-6.0), CRATE_LIGHT)
 		_line(r.position + Vector2(6, 6), r.end - Vector2(6, 6), 6.0, CRATE.darkened(0.15))
@@ -221,6 +244,30 @@ func _draw_solid() -> void:
 			_line(at, at + Vector2(0.0, 16.0), 2.0, OUTLINE)
 			_box(Rect2(at.x - 6.0, at.y + 16.0, 12.0, 15.0), LAMP)
 			Shapes.rect(self, Rect2(at.x - 8.0, at.y + 14.0, 16.0, 4.0), OUTLINE)
+
+
+## A wooden deck slung under a striped balloon. Only the deck is solid.
+func _draw_airship(r: Rect2, index: int) -> void:
+	var bob := sin(_time * 1.3 + index * 2.0) * 5.0
+	var top := Vector2(r.get_center().x, r.position.y - 170.0 + bob)
+	# Rigging
+	for dx: float in [-0.42, -0.15, 0.15, 0.42]:
+		_line(Vector2(r.get_center().x + r.size.x * dx, r.position.y), top + Vector2(r.size.x * dx * 0.8, 52.0), 2.5, OUTLINE)
+	# Envelope
+	Shapes.ellipse(self, top, r.size.x * 0.56 + 4.0, 74.0, OUTLINE)
+	Shapes.ellipse(self, top, r.size.x * 0.56, 70.0, Color("f4ead2"))
+	Shapes.ellipse(self, top, r.size.x * 0.36, 70.0, Color("e2574c"))
+	Shapes.ellipse(self, top, r.size.x * 0.16, 70.0, Color("f4ead2"))
+	Shapes.ellipse(self, top + Vector2(-r.size.x * 0.2, -26.0), r.size.x * 0.18, 16.0, Color(1, 1, 1, 0.35))
+	# Deck with a rail post at each end
+	_box(r, CRATE.darkened(0.15))
+	Shapes.rect(self, Rect2(r.position.x, r.position.y, r.size.x, 5.0), CRATE_LIGHT)
+	var px := r.position.x + 30.0
+	while px < r.end.x - 20.0:
+		_line(Vector2(px, r.position.y), Vector2(px, r.end.y), 2.0, Color(OUTLINE, 0.5))
+		px += 46.0
+	Shapes.ellipse(self, Vector2(r.get_center().x, r.end.y + 9.0), r.size.x * 0.38, 9.0, OUTLINE)
+	Shapes.ellipse(self, Vector2(r.get_center().x, r.end.y + 7.0), r.size.x * 0.36, 7.0, CRATE.darkened(0.35))
 
 
 ## A pole with a pennant that ripples.

@@ -54,6 +54,10 @@ var health_max: float = 100.0
 var health_regen: float = 5.0
 var health_regen_delay: float = 6.0
 var respawn_delay: float = 3.0
+## A spawn point is only used if no enemy is nearer than this.
+var spawn_safe_dist: float = 700.0
+## Among safe spawn points, any within this much of the closest one may be picked.
+var spawn_band: float = 600.0
 var spawn_protection: float = 1.5
 
 # Crouching (on the ground only)

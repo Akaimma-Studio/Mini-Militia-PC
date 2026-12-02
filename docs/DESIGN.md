@@ -174,6 +174,22 @@ forwards UDP to the host works: playit.gg, router port forwarding, a VPN mesh, o
   kill credit down the chain without recursion. Barrels stop shots but not movement.
 - **Hazard kills are credited.** Damage records who dealt it and when; falling into lava within a few seconds
   of being hit gives the kill to that player, otherwise it counts against nobody.
+- **Burrow Hill was enlarged about threefold (fifth round of feedback: "the map is too small").** It is now
+  8000 x 2260 on three levels, built from several overlapping rock shapes rather than one. Four things were
+  added because a map that size needs them, not for their own sake. *Spawning:* the old rule (furthest point
+  from every enemy) would mean a long empty walk, so a spawn must now be a safe distance from enemies and
+  among the nearest such points to them; it also skips any point a crate or platform is sitting on.
+  *Minimap:* built once by sampling the collision itself. *Bot count:* the map file suggests one.
+  *Bots that cross the map:* see the next entry.
+- **What the bot trace showed.** After the enlargement six bots managed 0 to 12 kills in 90 seconds. A trace
+  of their positions showed them pinned against cave ceilings: they thrust upward whenever a target was above
+  and out of sight, and the roughened ceilings have small bumps that stopped all sideways motion. Fixes:
+  a flying body now slips under a ceiling bump the way a walking one steps over a kerb (which helps human
+  players in caves just as much); bots do not thrust under a roof, let go when pinned, give up for a while on
+  a target they cannot reach, follow `hints` in the map to change level, and otherwise wander to a pad, door
+  or shaft. Result on three seeds: 26 to 30 kills per 90 seconds, 12 to 14% of the time in the mine.
+  The lesson kept: "tests pass" said nothing about this; `tools/bot_report.gd` and `tools/bot_trace.gd` exist
+  so it is measured.
 - **Sound is synthesized.** Every sound is a short recipe of noise bursts and sine sweeps rendered at startup,
   so there are no audio assets to license. Since an automated build cannot listen, tests check level,
   clipping, length and the jet loop seam instead; automated runs are muted so they never play at the user.

@@ -26,6 +26,16 @@ var _los_target: int = -1
 var _los: bool = false
 var _danger_ahead: bool = false
 var _danger_below: bool = false
+var _lost: float = 0.0
+var _route: int = -1
+var _roofed: bool = false
+var _pinned: float = 0.0
+var _drop_left: float = 0.0
+var _was_jetting: bool = false
+var _ignore_id: int = -1
+var _ignore_left: float = 0.0
+var _roam: Vector2 = Vector2.ZERO
+var _roam_left: float = 0.0
 var _want_slot: int = 0
 
 
@@ -41,6 +51,7 @@ func think(sim: GameSim, me: PlayerState) -> InputFrame:
 	_inp.aim_angle = _aim
 	if not me.alive:
 		return _inp
+	_ignore_left = maxf(0.0, _ignore_left - dt)
 	var target := _nearest_enemy(sim, me)
 	if target == null:
 		return _inp
@@ -55,6 +66,9 @@ func think(sim: GameSim, me: PlayerState) -> InputFrame:
 		_los = sim.world.line_clear(eye, target.pos)
 	var has_los := _los
 	var refreshed := _los_timer == 4
+	if refreshed:
+		# Under a roof there is no point thrusting upward: walk instead.
+		_roofed = not sim.world.line_clear(me.pos, me.pos + Vector2(0.0, -170.0))
 
 	# --- Horizontal: close in, back off, or strafe at a comfortable range ---
 	_strafe_timer -= dt
@@ -77,6 +91,8 @@ func think(sim: GameSim, me: PlayerState) -> InputFrame:
 		_stuck_time = 0.0
 	_last_x = me.pos.x
 	var want_up := to.y < -110.0 or _stuck_time > 0.12 or (not has_los and to.y < 40.0)
+	if _roofed and _stuck_time <= 0.12 and not (has_los and to.y < -110.0):
+		want_up = false
 	# Burn in bursts: climb until nearly empty, then wait for the tank to recover.
 	if me.fuel < 12.0:
 		_climbing = false
@@ -104,6 +120,67 @@ func think(sim: GameSim, me: PlayerState) -> InputFrame:
 		_inp.jump = me.on_ground
 		if _danger_ahead and not _danger_below and me.on_ground:
 			_inp.move_x = -want_x  # back away from the edge rather than step off it
+
+	# --- Route: a target on another level and out of sight means finding a way up or down ---
+	_lost = 0.0 if has_los else _lost + dt
+	if refreshed:
+		_route = -1
+		if _lost > 1.2 and absf(to.y) > 220.0:
+			var kind := "down" if to.y > 0.0 else "up"
+			var best := INF
+			for i in sim.world.hints.size():
+				var h: Dictionary = sim.world.hints[i]
+				var at: Vector2 = h["pos"]
+				if h["kind"] != kind or absf(at.y - (me.pos.y + 30.0)) > 280.0:
+					continue
+				# Near me, and not far out of the way of where the target is.
+				var cost := absf(at.x - me.pos.x) + absf(at.x - target.pos.x) * 0.5
+				if cost < best:
+					best = cost
+					_route = i
+	# A target that stays out of reach is dropped for a while in favour of someone else.
+	if _lost > 4.0:
+		_ignore_id = target.id
+		_ignore_left = 7.0
+		_lost = 0.0
+		_roam_left = 0.0
+	# Lost with no way marked: wander to a pad, a door or a shaft and see who turns up.
+	_roam_left = maxf(0.0, _roam_left - dt)
+	if _lost > 1.6 and _route < 0:
+		if _roam_left <= 0.0:
+			_roam = _pick_roam(sim, me)
+			_roam_left = 4.5
+		var off := _roam - me.pos
+		if absf(off.x) > 24.0:
+			_inp.move_x = signf(off.x)
+		if off.y < -90.0 and not _roofed:
+			_inp.jet = true
+	if _route >= 0 and not (_danger_ahead or _danger_below):
+		var way: Dictionary = sim.world.hints[_route]
+		var gap: float = (way["pos"] as Vector2).x - me.pos.x
+		_inp.move_x = signf(gap) if absf(gap) > 20.0 else 0.0
+		if way["kind"] == "down":
+			if absf(gap) < 44.0:
+				_inp.jet = false
+				_inp.jump = false
+				_inp.crouch = true  # step off and dive
+		elif absf(gap) < 60.0:
+			_inp.jet = true
+
+	# Pinned against a ceiling: let go and drop rather than hang there.
+	if _was_jetting and not me.on_ground and absf(me.vel.y) < 6.0:
+		_pinned += dt
+	else:
+		_pinned = 0.0
+	if _pinned > 0.25:
+		_drop_left = 0.8
+		_pinned = 0.0
+	if _drop_left > 0.0:
+		_drop_left -= dt
+		if not (_danger_ahead or _danger_below):
+			_inp.jet = false
+			_inp.jump = false
+	_was_jetting = _inp.jet
 
 	# --- Aim: track with a turn-rate limit and a wandering error ---
 	_err_timer -= dt
@@ -180,12 +257,38 @@ func _best_slot(sim: GameSim, me: PlayerState, dist: float) -> int:
 func _nearest_enemy(sim: GameSim, me: PlayerState) -> PlayerState:
 	var best: PlayerState = null
 	var best_d := INF
+	var fallback: PlayerState = null
 	for pid in sim.order:
 		var q: PlayerState = sim.players[pid]
 		if q == me or not q.alive:
+			continue
+		if _ignore_left > 0.0 and q.id == _ignore_id:
+			fallback = q  # only if there is nobody else
 			continue
 		var d := q.pos.distance_squared_to(me.pos)
 		if d < best_d:
 			best_d = d
 			best = q
-	return best
+	return best if best != null else fallback
+
+
+## Somewhere worth walking to when nobody is in sight: a launch pad, a
+## teleporter door or a way between levels, not too far off.
+func _pick_roam(sim: GameSim, me: PlayerState) -> Vector2:
+	var spots: Array[Vector2] = []
+	var w := sim.world
+	for pad in w.pads:
+		spots.append((pad["rect"] as Rect2).get_center())
+	for tp in w.teleporters:
+		spots.append(tp["a"])
+		spots.append(tp["b"])
+	for h in w.hints:
+		spots.append(h["pos"])
+	var near: Array[Vector2] = []
+	for s in spots:
+		var d := s.distance_to(me.pos)
+		if d > 120.0 and d < 1500.0:
+			near.append(s)
+	if near.is_empty():
+		return me.pos + Vector2(600.0 if rng.randf() < 0.5 else -600.0, 0.0)
+	return near[rng.randi_range(0, near.size() - 1)]

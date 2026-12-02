@@ -40,6 +40,7 @@ var _killed_by: String = ""
 var _banner: String = ""
 var _banner_left: float = 0.0
 var _banner_color: Color = GOLD
+var _map_tex: ImageTexture
 
 
 func _ready() -> void:
@@ -159,6 +160,7 @@ func _draw() -> void:
 	_draw_weapon(me, w, h)
 	_draw_slots(me, w, h)
 	_draw_score(me)
+	_draw_minimap(me)
 	_draw_round(w)
 	_draw_feed(w)
 
@@ -303,6 +305,56 @@ func _draw_score(me: PlayerState) -> void:
 	_text(box.position + Vector2(222.0, 41.0), str(me.deaths), 30, TEXT, 0)
 
 
+## A small picture of the whole map: rock, lava, weapons lying around, and
+## where everyone is. Built once from the terrain itself.
+func _build_minimap() -> void:
+	var b := sim.world.bounds
+	var cell := maxf(8.0, b.size.x / 400.0)
+	var iw := int(ceil(b.size.x / cell))
+	var ih := int(ceil(b.size.y / cell))
+	var img := Image.create(iw, ih, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.42, 0.66, 0.9, 0.5))
+	var rock := Color(0.36, 0.27, 0.21, 0.96)
+	for y in ih:
+		for x in iw:
+			if sim.world.is_solid(b.position + Vector2((x + 0.5) * cell, (y + 0.5) * cell)):
+				img.set_pixel(x, y, rock)
+	_map_tex = ImageTexture.create_from_image(img)
+
+
+func _draw_minimap(me: PlayerState) -> void:
+	if _map_tex == null:
+		_build_minimap()
+	var b := sim.world.bounds
+	var mw := 380.0
+	var area := Rect2(MARGIN, MARGIN + 72.0, mw, mw * b.size.y / b.size.x)
+	var k := mw / b.size.x
+	draw_rect(area.grow(4.0), INK)
+	draw_texture_rect(_map_tex, area, false)
+	for h in sim.world.hazards:
+		var hr: Rect2 = h["rect"]
+		var r := Rect2(area.position + (hr.position - b.position) * k, hr.size * k).intersection(area)
+		draw_rect(r, Color("f2711c"))
+	for i in sim.world.pickups.size():
+		var pk: Dictionary = sim.world.pickups[i]
+		if pk["kind"] == &"weapon" and sim.pickup_wait[i] <= 0.0:
+			var at := area.position + ((pk["pos"] as Vector2) - b.position) * k
+			draw_rect(Rect2(at.x - 2.0, at.y - 4.0, 4.0, 4.0), AMMO)
+	if view != null:
+		var vp := get_viewport_rect().size / view.camera.zoom
+		var frame := Rect2(area.position + (view.camera.view_centre() - vp * 0.5 - b.position) * k, vp * k).intersection(area)
+		draw_rect(frame, Color(1, 1, 1, 0.7), false, 1.5)
+	for id in sim.order:
+		var p: PlayerState = sim.players[id]
+		if not p.alive:
+			continue
+		var at := area.position + (p.pos - b.position) * k
+		if id == local_id:
+			draw_circle(at, 6.0, Color.WHITE)
+		draw_circle(at, 4.5, INK)
+		draw_circle(at, 3.2, PlayerView.color_for(p.color_index))
+
+
 ## Who is ahead, and how far the round has to go.
 func _draw_round(w: float) -> void:
 	var leader: PlayerState = null
@@ -441,7 +493,7 @@ func _draw_debug(me: PlayerState) -> void:
 		"ground %s   crouch %s   jet %s   fuel %.0f" % [me.on_ground, me.crouching, me.jetting, me.fuel],
 		"projectiles %d   particles %d" % [sim.projectiles.size(), (view.fx.count() + view.glow.count()) if view != null else 0],
 	]
-	var y := MARGIN + 92.0
+	var y := MARGIN + 220.0
 	for line: String in lines:
 		_text(Vector2(MARGIN, y), line, 18, DIM)
 		y += 24.0
