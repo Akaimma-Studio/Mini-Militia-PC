@@ -373,6 +373,17 @@ func _reset_objects() -> void:
 		world.dyn[def["slot"]] = Rect2(MapObjects.platform_pos(def, platform_phase[i], _plat_travel[i], _plat_hold[i]), def["size"])
 
 
+## Puts the collision the world keeps for crates and platforms back in line
+## with this simulation's own record of them. Needed after the state has been
+## overwritten from a snapshot.
+func sync_world() -> void:
+	for i in world.crates.size():
+		world.dyn_on[world.crates[i]["slot"]] = 1 if crate_wait[i] <= 0.0 else 0
+	for i in world.platforms.size():
+		var def := world.platforms[i]
+		world.dyn[def["slot"]] = Rect2(MapObjects.platform_pos(def, platform_phase[i], _plat_travel[i], _plat_hold[i]), def["size"])
+
+
 # --- Per-player systems -----------------------------------------------------
 
 func _step_vitals(p: PlayerState, dt: float) -> void:
