@@ -33,6 +33,8 @@ var _targets: Array = []  # [ip, port, seconds left, seconds until next packet, 
 var _seen: Dictionary = {}
 var _posted: bool = false
 var _posting: bool = false
+var _retry_in: float = 0.0
+var _retry_step: float = 3.0
 var _listening: bool = false
 
 
@@ -68,6 +70,8 @@ func tick(delta: float) -> Array:
 				var pub: Variant = data.get("pub")
 				if pub is Array and pub.size() == 2 and str(pub[0]).is_valid_ip_address():
 					var key := "%s:%d" % [pub[0], int(pub[1])]
+					# Whoever wrote this found our note, so it is up, whatever we were told.
+					_posted = true
 					# A note that numbers its attempt is a starting gun: fire at once
 					# (or after the few milliseconds it asks for) and on every tick, so
 					# our first packet leaves as the joiner's does. See JoinMeet.
@@ -81,10 +85,18 @@ func tick(delta: float) -> Array:
 						var target := [str(pub[0]), int(pub[1]), lasts + wait, wait, 0.0 if timed else 0.2]
 						_seen[key] = target
 						_targets.append(target)
+			"post_failed":
+				# Our note did not go up. Try again shortly, a little later each time;
+				# the listening connection is a separate thing and may be fine.
+				_posting = false
+				problem = str(ev[2])
+				if not _posted:
+					state = State.FAILED
+					_retry_in = _retry_step
+					_retry_step = minf(_retry_step * 2.0, 30.0)
 			"error":
 				problem = str(ev[1])
 				_listening = false
-				_posting = false
 				# Once the note is pinned the code keeps working for anyone who looks
 				# it up, so a dropped connection (the board reopens it by itself) is
 				# not a reason to take the code off the screen.
@@ -97,6 +109,10 @@ func tick(delta: float) -> Array:
 				_listening = true
 				if not _posted and not _posting:
 					_pin()  # the first try was made with no connection
+	if not _posted and not _posting and _retry_in > 0.0:
+		_retry_in -= delta
+		if _retry_in <= 0.0:
+			_pin()
 	if _posted and _listening:
 		state = State.OPEN
 		problem = ""

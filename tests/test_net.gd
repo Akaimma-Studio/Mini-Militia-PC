@@ -495,7 +495,6 @@ class FakeBoard:
 	func post(topic: String, text: String, keep: bool) -> void:
 		if not svc.online:
 			events.append(["post_failed", topic, "offline"])
-			events.append(["error", "offline"])
 			return
 		svc.posts += 1
 		if keep:
@@ -690,6 +689,23 @@ func test_a_host_that_starts_offline_recovers_when_the_connection_returns() -> v
 	host.tick(0.016)
 	check(host.state == HostMeet.State.OPEN, "and pins its note as soon as it can")
 	check(svc.kept.has(RoomCode.topic(host.code, "host")), "so the code now works")
+	# A note that fails to go up while the listening connection is fine is simply tried again.
+	var flaky := FakeService.new()
+	var flaky_board := FakeBoard.new(flaky)
+	var second := HostMeet.new()
+	flaky_board.listen("warm-up")  # so "listening" is reported as it would be on a live line
+	flaky.online = false
+	second.start(flaky_board, {}, [["192.168.1.20", 27815]])
+	flaky_board.events = [["listening", "x"], ["post_failed", "x", "timed out"]]
+	second.tick(0.016)
+	check(second.state == HostMeet.State.FAILED and second.problem == "timed out", "a note that did not go up is reported")
+	flaky.online = true
+	var waited := 0.0
+	while waited < 5.0 and second.state != HostMeet.State.OPEN:
+		waited += 0.1
+		second.tick(0.1)
+	check(second.state == HostMeet.State.OPEN and waited > 2.0, "and put up again a few seconds later without anyone asking (after %.1f s)" % waited)
+
 	# Once it is up, a dropped connection does not take the code away again.
 	board.events.append(["error", "the line dropped"])
 	host.tick(0.016)

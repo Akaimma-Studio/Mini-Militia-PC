@@ -15,8 +15,8 @@ extends Node
 ##   ["asked", topic, text, reached] the newest kept note on a board ("" if none)
 ##   ["posted", topic]               a note of ours was accepted
 ##   ["listening", topic]            the connection to a board we listen to is open
-##   ["post_failed", topic, what]    a note of ours was not accepted (followed by an "error")
-##   ["error", what]                 the service could not be reached
+##   ["post_failed", topic, what]    a note of ours was not accepted
+##   ["error", what]                 the connection we listen on could not be opened, or dropped
 
 const SERVER := "ntfy.sh"
 const AGENT := "Jetbrawl"
@@ -49,14 +49,13 @@ func post(topic: String, text: String, keep: bool) -> void:
 		if result == HTTPRequest.RESULT_SUCCESS and status == 200:
 			_events.append(["posted", topic])
 		else:
-			_events.append(["post_failed", topic, _why(result, status)])
-			_events.append(["error", _why(result, status)]))
+			_events.append(["post_failed", topic, _why(result, status)]))
 	var headers := PackedStringArray(["User-Agent: " + AGENT, "Content-Type: text/plain"])
 	if not keep:
 		headers.append("Cache: no")
 	if req.request("https://%s/%s" % [SERVER, topic], headers, HTTPClient.METHOD_POST, text) != OK:
 		req.queue_free()
-		_events.append(["error", "Could not start a request to the meeting point."])
+		_events.append(["post_failed", topic, "Could not start a request to the meeting point."])
 
 
 ## Asks for the newest kept note on a board.
