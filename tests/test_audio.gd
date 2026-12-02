@@ -4,7 +4,11 @@ extends TestSuite
 
 
 func test_every_sound_is_well_formed() -> void:
+	var started := Time.get_ticks_msec()
 	var sounds := SoundBank.render_all()
+	var took := Time.get_ticks_msec() - started
+	print("        (rendered %d sounds in %d ms)" % [sounds.size(), took])
+	check(took < 1500, "sound synthesis should not hold up launch, took %d ms" % took)
 	check(sounds.size() >= 20, "expected a full set of sounds, got %d" % sounds.size())
 	for sound: String in sounds:
 		var buf: PackedFloat32Array = sounds[sound]

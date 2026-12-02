@@ -118,7 +118,7 @@ forwards UDP to the host works: playit.gg, router port forwarding, a VPN mesh, o
 - **Art direction (revised after the first playtest feedback).** The first pass used robots in a steel city,
   which read as the wrong genre. It is now cartoon troopers on outdoor terrain: rock, grass, timber, pines.
   These are conventions the genre shares. The designs are this project's own, and nothing is modelled on
-  another game's characters or maps. Reference sound files from another game were offered and not used.
+  another game's characters or maps. No third-party art or audio is used.
 - **Rules adopted from the genre.** A head zone worth +50%, full damage to half range then a slide to half,
   crouching that removes the head zone and halves blast damage, and a boost pickup for unlimited fuel. The
   numbers are this project's own and live in `tuning.json` and `weapons.json`.
