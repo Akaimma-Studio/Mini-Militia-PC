@@ -1,0 +1,63 @@
+{
+  "_comment": "Gameplay tuning. Every key must match a field in src/sim/tuning.gd. Units: pixels, seconds.",
+
+  "tick_rate": 60,
+
+  "body_half_w": 15,
+  "body_half_h": 30,
+
+  "run_speed": 400,
+  "ground_accel": 3800,
+  "ground_decel": 4400,
+  "turn_boost": 1.6,
+  "air_accel": 1700,
+  "air_decel": 450,
+
+  "gravity": 1800,
+  "fall_gravity_mult": 1.2,
+  "max_fall_speed": 1250,
+  "jump_speed": 680,
+  "jump_cut_mult": 0.45,
+  "coyote_time": 0.1,
+  "jump_buffer_time": 0.12,
+
+  "jet_thrust": 3300,
+  "jet_brake_mult": 1.5,
+  "jet_max_rise": 560,
+  "jet_side_accel": 2400,
+  "jet_side_speed": 470,
+  "fuel_max": 100,
+  "fuel_drain": 34,
+  "fuel_regen_ground": 42,
+  "fuel_regen_air": 16,
+  "fuel_regen_delay": 0.45,
+  "fuel_restart_min": 6,
+
+  "health_max": 100,
+  "health_regen": 5,
+  "health_regen_delay": 6,
+  "respawn_delay": 3,
+  "spawn_protection": 1.5,
+
+  "crouch_speed_mult": 0.45,
+  "crouch_spread_mult": 0.5,
+  "crouch_blast_mult": 0.5,
+
+  "head_damage_mult": 1.5,
+  "falloff_min": 0.5,
+  "self_blast_mult": 0.5,
+  "armor_max": 50,
+  "armor_absorb": 0.6,
+
+  "spawn_weapons": ["smg", "pistol"],
+  "max_weapons": 3,
+  "switch_time": 0.25,
+  "grenades_start": 2,
+  "grenades_max": 4,
+  "health_pack": 50,
+  "boost_time": 12,
+
+  "kill_limit": 15,
+  "match_over_time": 7,
+  "multi_kill_window": 4
+}

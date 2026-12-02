@@ -1,0 +1,57 @@
+{
+  "_comment": "One entry per weapon. Keys must match fields in src/sim/weapon_def.gd. kind is bullet, rocket, grenade or melee. Damage is full out to half of range, then slides to half damage at full range.",
+
+  "pistol": {
+    "display_name": "P9 Sidekick", "kind": "bullet", "auto": false,
+    "damage": 17, "fire_interval": 0.15, "projectile_speed": 2200, "range": 900,
+    "spread_deg": 1.4, "pellets": 1, "mag_size": 12, "reload_time": 1.1, "reserve_ammo": -1,
+    "recoil_push": 10, "view_kick": 5, "shake": 2.0, "muzzle_length": 30,
+    "view_style": "pistol", "sound": "shot_pistol"
+  },
+  "smg": {
+    "display_name": "Buzzer", "kind": "bullet", "auto": true,
+    "damage": 8, "fire_interval": 0.066, "projectile_speed": 2200, "range": 800,
+    "spread_deg": 4.2, "pellets": 1, "mag_size": 40, "reload_time": 1.5, "reserve_ammo": 160,
+    "recoil_push": 8, "view_kick": 4, "shake": 1.6, "muzzle_length": 38,
+    "view_style": "smg", "sound": "shot_smg"
+  },
+  "rifle": {
+    "display_name": "AR-7 Rattler", "kind": "bullet", "auto": true,
+    "damage": 11, "fire_interval": 0.1, "projectile_speed": 2400, "range": 1300,
+    "spread_deg": 2.2, "pellets": 1, "mag_size": 30, "reload_time": 1.5, "reserve_ammo": 120,
+    "recoil_push": 14, "view_kick": 6, "shake": 2.5, "muzzle_length": 46,
+    "view_style": "rifle", "sound": "shot_rifle"
+  },
+  "shotgun": {
+    "display_name": "Boomstick", "kind": "bullet", "auto": false,
+    "damage": 9, "fire_interval": 0.75, "projectile_speed": 2000, "range": 520,
+    "spread_deg": 7.5, "pellets": 8, "mag_size": 6, "reload_time": 2.1, "reserve_ammo": 24,
+    "recoil_push": 160, "view_kick": 11, "shake": 7.0, "muzzle_length": 48,
+    "view_style": "shotgun", "sound": "shot_shotgun"
+  },
+  "sniper": {
+    "display_name": "Longshot", "kind": "bullet", "auto": false,
+    "damage": 72, "fire_interval": 1.0, "projectile_speed": 4400, "range": 3000,
+    "spread_deg": 0, "pellets": 1, "mag_size": 4, "reload_time": 2.3, "reserve_ammo": 12,
+    "recoil_push": 90, "view_kick": 13, "shake": 6.0, "muzzle_length": 60, "look_ahead": 0.62,
+    "view_style": "sniper", "sound": "shot_sniper"
+  },
+  "rocket": {
+    "display_name": "Thumper", "kind": "rocket", "auto": false,
+    "damage": 0, "fire_interval": 1.0, "projectile_speed": 950, "range": 2600,
+    "spread_deg": 0, "pellets": 1, "mag_size": 2, "reload_time": 2.6, "reserve_ammo": 6,
+    "blast_damage": 95, "blast_radius": 170, "knockback": 620,
+    "recoil_push": 120, "view_kick": 13, "shake": 6.0, "muzzle_length": 46,
+    "view_style": "rocket", "sound": "shot_rocket"
+  },
+  "grenade": {
+    "display_name": "Frag", "kind": "grenade",
+    "fire_interval": 0.6, "projectile_speed": 880, "projectile_gravity": 1500,
+    "fuse": 1.7, "bounce": 0.42,
+    "blast_damage": 110, "blast_radius": 190, "knockback": 680
+  },
+  "melee": {
+    "display_name": "Rifle butt", "kind": "melee",
+    "damage": 55, "fire_interval": 0.45, "melee_range": 64, "knockback": 420
+  }
+}

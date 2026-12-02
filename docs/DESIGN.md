@@ -1,0 +1,134 @@
+# Jetbrawl design notes
+
+Engine choice, architecture, risks and plan. Written before Milestone 1 and updated when a decision changes.
+
+## 1. Engine
+
+**Chosen: Godot 4.7, GDScript, Compatibility (OpenGL) renderer.**
+
+The project is steered by an AI agent from the command line, so "can the whole loop be driven without
+clicking in an editor" counted as much as engine features.
+
+| Engine | 2D / 2.5D fit | Self-hosted UDP multiplayer | Steerable from a CLI | Verdict |
+| --- | --- | --- | --- | --- |
+| Godot 4 | Native 2D renderer, small runtime | ENet (UDP) built in, headless server mode | Scenes and scripts are plain text; `--headless`, `--import`, `--script`, `--export-release` | Chosen |
+| Unity | Strong 2D | Good third-party stacks | Batch mode exists, but projects lean on the editor, GUID-linked assets and an account login; multi-GB install | Slower loop, more that cannot be checked from text |
+| Unreal | Built for 3D | Excellent, but heavyweight | Long C++ builds, binary Blueprints and assets | Overkill |
+| Web (Phaser + Node) | Fine | Browsers cannot send raw UDP | Excellent | Fails the UDP requirement |
+| Custom (raylib, MonoGame, Bevy) | Fine | Bring your own | Excellent | Would spend the budget on UI, audio and packaging |
+
+Checked on this machine during Milestone 1, not assumed:
+
+- Godot installs with one `winget` command and ships a console executable that prints to stdout.
+- The simulation tests run with `--headless -s` and return an exit code.
+- A windowed run can be scripted and saves screenshots that the agent reads back.
+- Synthetic key and mouse events go through the real input pipeline, headless.
+
+Rendering uses the Compatibility renderer: the game is flat-shaded 2D, and OpenGL 3.3 runs on almost any PC.
+
+**Blender** is not used yet. All Milestone 1 art is drawn in code (characters from capsules and discs, the map
+and backdrop as generated meshes), which keeps it original, resolution-independent and editable as text. If
+later milestones want pre-rendered props or normal maps for lighting, Blender can be driven the same way
+(`blender -b -P script.py`).
+
+## 2. Architecture
+
+```
+            InputFrame per player per tick
+ keyboard ──► LocalInput ─┐
+ bots     ──► BotBrain   ─┼─►  GameSim.step()  ──►  events ──► GameView (draws), Hud
+ network  ──► (M3)       ─┘        │
+                                   └─ PlayerController, WeaponSystem, projectiles, damage, respawn
+```
+
+- **`src/sim`** is the game. Fixed 60 Hz step, no nodes, no `Input`, no rendering. State lives in plain
+  objects (`PlayerState`, `Projectile`). Each step takes one `InputFrame` per player and appends to an
+  `events` list (shot, impact, damaged, died, spawned, jumped, landed, reload).
+- **Collision** is hand-written axis-aligned boxes against the map's solid rectangles, with swept tests for
+  projectiles. It is simple on purpose: a client has to be able to re-run several ticks of movement in one
+  frame during reconciliation, which engine physics bodies do not do cleanly.
+- **`src/view` and `src/ui`** only read. Rendering interpolates between the last two ticks, so motion stays
+  smooth at any frame rate, and the local player's weapon follows the mouse every frame.
+- **Data** drives behaviour: `tuning.json`, `weapons.json`, `maps/*.json`. Weapons are entries in a table;
+  `WeaponSystem` has no weapon-specific code.
+- **Events** are the only channel from rules to presentation. In Milestone 3 the same events travel from
+  server to clients.
+
+## 3. Networking plan (Milestones 3 and 4)
+
+**Model:** authoritative server, client-side prediction, server reconciliation, interpolated remote players.
+
+- **Server.** The host runs `GameSim` either in-process (listen server) or headless
+  (`--headless -- --server`). Only the server applies damage, kills, pickups and spawns.
+- **Transport.** ENet over UDP, behind a small `Transport` interface (host on a port, connect to
+  address:port, send reliable or unreliable, poll). Nothing above it knows about ENet, so another transport
+  can be swapped in. Messages are hand-serialized byte buffers rather than Godot's high-level scene
+  replication, because prediction needs explicit control over ticks and sequence numbers.
+- **Client to server:** input frames at 60 Hz, each tagged with a sequence number, each packet repeating the
+  last few frames so a lost packet costs nothing. Unreliable channel.
+- **Server to client:** snapshots at 20 to 30 Hz (positions, velocities, aim, fuel, health, weapon state),
+  quantized, each carrying the last input sequence the server processed for that client. Unreliable channel.
+  Game events (deaths, score, chat, match state) on a reliable channel.
+- **Prediction.** The client runs `PlayerController.step` for its own player immediately. On each snapshot
+  it rewinds to the server state, replays inputs the server has not seen yet, and blends away any small
+  difference. The step is already a pure function of state and input, and a test asserts that identical
+  inputs give identical results.
+- **Remote players** are drawn roughly 100 ms in the past, interpolating between snapshots.
+- **Shooting.** The client shows its own muzzle flash and tracer at once; the server decides what was hit.
+  Whether to add lag compensation (rewinding targets to what the shooter saw) is decided in Milestone 3 once
+  real latency numbers are in hand.
+
+**Tunnelling.** The game never talks to a tunnel provider. A host listens on a configurable UDP port; a client
+needs only an address and port. A join code is that address and port in a compact encoding. Anything that
+forwards UDP to the host works: playit.gg, router port forwarding, a VPN mesh, or a plain LAN address.
+
+## 4. Risks
+
+| Risk | Why it matters | Plan |
+| --- | --- | --- |
+| Prediction disagrees with the server | Rubber-banding ruins movement feel | Pure step function, determinism test, smoothing of small corrections; build a latency and packet-loss simulator into the transport before tuning |
+| Tunnel behaviour | Free tunnels may not carry UDP, may cap rate or MTU, and relay latency adds 30 to 100 ms | Keep packets under 1200 bytes, make interpolation delay adjustable, show ping and loss in the HUD, **verify playit.gg's current UDP offering before promising it** |
+| Hit registration at high ping | Shots that looked good miss | Server-side lag compensation, bounded so high-ping players cannot shoot far into the past |
+| Windows firewall | First launch as host triggers a firewall prompt; declining blocks joins | Explain in the host screen and README; connection test button |
+| Feel cannot be judged by the agent | Tests prove behaviour, not fun | All tuning in JSON; needs play sessions from a person after each milestone |
+| Draw-call cost | Found in M1: every circle and line was its own draw call, 10 ms per frame | Fixed in M1: scenery is baked into meshes and moving things batch through one texture. Measured with 8 players at 1440p: 1.4 ms per frame |
+| Standalone build | Needs a 1 GB export-template download; unsigned .exe triggers SmartScreen | Milestone 5; document the warning |
+| Scope | Eight weapons, three maps, three modes, menus, audio, netcode | Milestones with a test gate each; nothing is called done until it is verified |
+
+## 5. Plan and gates
+
+| Milestone | Delivers | Gate before moving on |
+| --- | --- | --- |
+| 1 | Movement, jetpack, aiming, rifle, one map, health, death, respawn, bots, HUD | Done. Tests pass; feel still needs a person to confirm |
+| 2 | Pistol, SMG, shotgun, sniper, rocket launcher, grenades, melee; switching; reserve ammo; explosions with knockback; pickups; armor; head zone, range falloff, crouch; rounds; sound (brought forward) | Done. Per-weapon tests pass; pickups respawn; blast damage falls off with distance. Needs a playtest for balance, feel and how it sounds |
+| 3 | Transport, server, lobby, join by address, prediction, reconciliation, interpolation, disconnects | Two instances on one PC through simulated 100 ms and 5% loss stay in sync; no damage is decided on a client |
+| 4 | Join codes, tunnel workflow, ping and loss display, timeouts, reconnect | A match between two networks through a UDP tunnel |
+| 5 | Three maps, FFA and team deathmatch, menus, settings, key remapping, audio, .exe export | Full checklist from the brief |
+
+## 6. Decisions log
+
+- **Name and look.** The brief's working title belongs to an existing game, so this project uses its own
+  name, characters and art. The genre and mechanics are the reference, not the specific game.
+- **Jetpack refuel.** Fuel does not regenerate while the jetpack key is held, even on an empty tank. This
+  stops a sputtering hover and makes landing a real decision.
+- **Fire rate carry.** The weapon cooldown keeps the fraction of a tick it overshoots, so the rate in
+  `weapons.json` is exact even when the interval is not a whole number of ticks.
+- **Mouse.** The system cursor position is used directly (hidden, with a drawn crosshair) for the lowest
+  latency. A sensitivity setting needs a captured, relative-motion cursor; that comes with settings in M5.
+- **Art direction (revised after the first playtest feedback).** The first pass used robots in a steel city,
+  which read as the wrong genre. It is now cartoon troopers on outdoor terrain: rock, grass, timber, pines.
+  These are conventions the genre shares. The designs are this project's own, and nothing is modelled on
+  another game's characters or maps. Reference sound files from another game were offered and not used.
+- **Rules adopted from the genre.** A head zone worth +50%, full damage to half range then a slide to half,
+  crouching that removes the head zone and halves blast damage, and a boost pickup for unlimited fuel. The
+  numbers are this project's own and live in `tuning.json` and `weapons.json`.
+- **Hit zones are rectangles.** A head box above a body box, both checked by the same swept test as walls.
+  Cheap, exact for fast bullets, and trivial to replay on a client.
+- **Weapon switching sends a slot, not "next".** The wheel is latched on the input side into a wanted slot
+  that is repeated every tick until the simulation shows it in hand, so a lost or repeated packet cannot skip
+  a weapon. A wheel notch is shorter than a tick, so it is caught as an event rather than polled.
+- **Pickups.** Walking over something useful takes it. A new weapon is drawn at once; with full hands it is
+  offered and taken with a key, and the unlimited sidearm can never be swapped away.
+- **Sound is synthesized.** Every sound is a short recipe of noise bursts and sine sweeps rendered at startup,
+  so there are no audio assets to license. Since an automated build cannot listen, tests check level,
+  clipping, length and the jet loop seam instead; automated runs are muted so they never play at the user.
