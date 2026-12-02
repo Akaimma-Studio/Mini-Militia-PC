@@ -20,6 +20,8 @@ const PUNCH_SECONDS := 10.0
 var state: State = State.OFF
 var code: String = ""
 var problem: String = ""
+## How many different joiners have announced themselves so far.
+var notes_seen: int = 0
 
 var _board: Object
 var _note: Dictionary = {}
@@ -59,14 +61,19 @@ func tick(delta: float) -> Array:
 					if _seen.has(key):
 						_seen[key][2] = PUNCH_SECONDS
 					else:
+						notes_seen += 1
 						var target := [str(pub[0]), int(pub[1]), PUNCH_SECONDS, 0.0]
 						_seen[key] = target
 						_targets.append(target)
 			"error":
 				problem = str(ev[1])
-				state = State.FAILED
 				_listening = false
 				_posting = false
+				# Once the note is pinned the code keeps working for anyone who looks
+				# it up, so a dropped connection (the board reopens it by itself) is
+				# not a reason to take the code off the screen.
+				if not _posted:
+					state = State.FAILED
 			"posted":
 				_posted = true
 				_posting = false
@@ -74,7 +81,7 @@ func tick(delta: float) -> Array:
 				_listening = true
 				if not _posted and not _posting:
 					_pin()  # the first try was made with no connection
-	if _posted and _listening and state != State.OPEN:
+	if _posted and _listening:
 		state = State.OPEN
 		problem = ""
 	for target: Array in _targets:

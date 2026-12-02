@@ -8,7 +8,7 @@ extends RefCounted
 enum State { ASKING, FOUND, FAILED }
 
 ## When to write our note again if we are not in yet (seconds after the first).
-const REPEATS: Array[float] = [2.0, 5.0]
+const REPEATS: Array[float] = [2.0, 5.0, 9.0]
 
 var state: State = State.ASKING
 var problem: String = ""

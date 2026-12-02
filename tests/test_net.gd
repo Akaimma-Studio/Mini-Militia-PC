@@ -587,7 +587,7 @@ func test_host_and_joiner_find_each_other_through_the_meeting_point() -> void:
 	var before := svc.posts
 	for i in 20 * 60:
 		slow.tick(1.0 / 60.0)
-	check(svc.posts - before == 3, "a joiner still waiting writes three notes in all, then stops (%d)" % (svc.posts - before))
+	check(svc.posts - before == 4, "a joiner still waiting writes four notes in all, then stops (%d)" % (svc.posts - before))
 
 
 func test_two_players_behind_one_router_are_pointed_at_the_local_address() -> void:
@@ -644,6 +644,13 @@ func test_a_host_that_starts_offline_recovers_when_the_connection_returns() -> v
 	host.tick(0.016)
 	check(host.state == HostMeet.State.OPEN, "and pins its note as soon as it can")
 	check(svc.kept.has(RoomCode.topic(host.code, "host")), "so the code now works")
+	# Once it is up, a dropped connection does not take the code away again.
+	board.events.append(["error", "the line dropped"])
+	host.tick(0.016)
+	check(host.state == HostMeet.State.OPEN and host.problem != "", "a later drop leaves the code showing, with a note that it is reconnecting")
+	board.events.append(["listening", board.listening])
+	host.tick(0.016)
+	check(host.state == HostMeet.State.OPEN and host.problem == "", "and the note clears when the connection is back")
 
 
 func test_stun_answers_are_read_correctly() -> void:

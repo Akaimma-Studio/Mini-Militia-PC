@@ -28,7 +28,8 @@ const SILENCE_TICKS := 6 * 60
 
 ## Command-line options (see README): bots, skill, map, kills, seed, name, volume, zoom, spawn,
 ## host, lobby, port, bind, upnp, tunnel, join, meet (use the meeting point even when bound to
-## this PC only), room (a fixed game code),
+## this PC only), room (a fixed game code), announce (joining while bound to this PC only: a
+## stand-in public address to announce, so the note really travels),
 ## and for automated runs: autopilot, selftest, tour, no-grab, sound, shots, shot-every,
 ## quit-after, perf, netlog, pause-at, leave-at, start-when (host: press Start once this many
 ## people are in and ready), cancel-once (host: press Cancel partway through the first countdown),
@@ -58,6 +59,7 @@ var _server: NetServer
 var _client: NetClient
 var _upnp: UpnpPort
 var _board: NtfyBoard
+var _last_board: NtfyBoard
 var _host_meet: HostMeet
 var _join_meet: JoinMeet
 var _stun: StunProbe
@@ -70,6 +72,7 @@ var _join_stage: int = 0
 var _room: String = ""
 var _join_port: int = 0
 var _punch_ticks: int = 0
+var _punches_aimed: int = 0
 var _port: int = NetProto.DEFAULT_PORT
 var _tunnel_code: String = ""
 var _server_peer: int = 0
@@ -233,6 +236,8 @@ func _start_host_meet(public: Dictionary) -> void:
 			local.append([a, _port])
 	_host_meet = HostMeet.new()
 	_host_meet.start(_board, public, local, RoomCode.clean(str(options.get("room", ""))))
+	# Closing the window should still say goodbye first (see _quit).
+	get_tree().auto_accept_quit = false
 
 
 ## The host's share of meeting up: aim packets at joiners who have announced
@@ -250,6 +255,7 @@ func _host_meet_tick() -> void:
 		return
 	var dt := 1.0 / _tuning.tick_rate
 	for target: Array in _host_meet.tick(dt):
+		_punches_aimed += 1
 		if not _loopback_only():
 			_link.punch(target[0], target[1])
 	_keepalive_left -= dt
@@ -336,8 +342,12 @@ func _start_client() -> void:
 		_board = NtfyBoard.new()
 		add_child(_board)
 		if _loopback_only():
+			var stand_in := {}
+			var given := JoinCode.parse_target(str(options.get("announce", "")))
+			if given["ok"] and given.has("host"):
+				stand_in = {"ip": given["host"], "port": given["port"]}
 			_join_meet = JoinMeet.new()
-			_join_meet.start(_board, _room, {})
+			_join_meet.start(_board, _room, stand_in)
 			_join_stage = 2
 		else:
 			_join_port = 30000 + randi() % 20000
@@ -486,6 +496,8 @@ func _show_lobby() -> void:
 		elif meeting and _host_meet.state == HostMeet.State.FAILED:
 			notes = _host_meet.problem + " Until it can be reached, only friends on your own network can join, with the codes above."
 			manual = true
+		elif meeting and _host_meet.problem != "":
+			notes = "Friends anywhere can join with the game code. (Reconnecting to the meeting point ...)"
 		elif meeting and _stun != null and _stun.ok and _stun.changes_port:
 			notes = "The game code is live, but this router sends every connection out from a different port, so friends on other networks may not get through. If they cannot, try one of these:"
 			manual = true
@@ -527,21 +539,26 @@ func _close_net() -> void:
 		_stun.finish()
 		_stun = null
 	_waiting_for_stun = false
+	# The board is moved out of this session first and given a few seconds to
+	# live, so a last note can still go out after the session itself is gone.
+	# (Moving it after posting would cut the request off.)
+	var board := _board
+	_board = null
+	if board != null:
+		if is_inside_tree() and board.is_inside_tree():
+			board.reparent(get_tree().root, false)
+			get_tree().create_timer(6.0).timeout.connect(board.queue_free)
+			_last_board = board
+		else:
+			board.queue_free()
 	if _host_meet != null:
 		_host_meet.close()  # leaves word that the game has ended
 		_host_meet = null
+		if is_inside_tree():
+			get_tree().auto_accept_quit = true
 	if _join_meet != null:
 		_join_meet.close()
 		_join_meet = null
-	if _board != null:
-		# Give a last note a few seconds to go out, then let the board go.
-		var board := _board
-		_board = null
-		if is_inside_tree() and board.is_inside_tree():
-			board.reparent(get_tree().root, false)
-			get_tree().create_timer(4.0).timeout.connect(board.queue_free)
-		else:
-			board.queue_free()
 	if _upnp != null:
 		_upnp.close()
 		_upnp = null
@@ -620,8 +637,7 @@ func _physics_process(_delta: float) -> void:
 			_print_perf()
 		if _netlog:
 			_print_netlog("final")
-		_close_net()
-		get_tree().quit()
+		_quit()
 
 
 ## The local player's input for this tick. Idle while the pause screen is up
@@ -670,6 +686,8 @@ func _local_tick() -> void:
 				_show_lobby()
 				if _shots_dir != "" and _ticks_run % _shot_every == 0:
 					_save_shot(_ticks_run, "lobby")
+				if _netlog and _ticks_run % 1800 == 0 and _ticks_run > 0:
+					_print_netlog("lobby %ds" % (_ticks_run / 60))
 			return
 	_inputs.clear()
 	_inputs[local_id] = _sample(sim.players[local_id])
@@ -781,8 +799,18 @@ func _present() -> void:
 
 ## One line per player, for comparing what a host and its clients each believe.
 func _print_netlog(label: String) -> void:
+	var meet := ""
+	if _host_meet != null:
+		meet = "  meeting point: %s, %d joiner notes, %d punches aimed%s" % [
+			HostMeet.State.keys()[_host_meet.state], _host_meet.notes_seen, _punches_aimed,
+			("" if _host_meet.problem == "" else " (" + _host_meet.problem + ")")]
+	if _stun != null and mode == Mode.HOST:
+		meet += "  address lookup: ok=%s changes_port=%s" % [_stun.ok, _stun.changes_port]
+	if mode == Mode.CLIENT and _link != null and _server_peer != 0:
+		var at := _link.peer_address(_server_peer)
+		meet = "  connected to %s" % ("this PC" if at.begins_with("127.") else ("a local address" if at.begins_with("192.168.") or at.begins_with("10.") or at.begins_with("172.") else "a public address"))
 	if view == null:
-		print("netlog %s %s still in the lobby" % [Mode.keys()[mode], label])
+		print("netlog %s %s still in the lobby%s" % [Mode.keys()[mode], label, meet])
 		return
 	var rows: Array[String] = []
 	for id in sim.order:
@@ -796,8 +824,8 @@ func _print_netlog(label: String) -> void:
 	for id: int in view.player_views:
 		if not sim.players.has(id) or view.player_views[id].state != sim.players[id]:
 			stale += 1
-	print("netlog %s %s me=%d  [%s]  figures %d (stale %d)%s" % [
-		Mode.keys()[mode], label, local_id, ", ".join(rows), view.player_views.size(), stale, extra])
+	print("netlog %s %s me=%d  [%s]  figures %d (stale %d)%s%s" % [
+		Mode.keys()[mode], label, local_id, ", ".join(rows), view.player_views.size(), stale, extra, meet])
 
 
 func _process(_delta: float) -> void:
@@ -843,8 +871,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif paused and event is InputEventKey and event.pressed and not event.echo:
 		match event.physical_keycode:
 			KEY_Q:
-				_close_net()
-				get_tree().quit()
+				_quit()
 			KEY_M:
 				_end("")
 			KEY_C:
@@ -856,7 +883,32 @@ func _unhandled_input(event: InputEvent) -> void:
 		_local_input.handle_event(event, sim.players.get(local_id))
 
 
+## Leaves the game for the desktop. A host first takes a moment to tell the
+## meeting point the game has ended, so its code stops finding it.
+func _quit() -> void:
+	if _over:
+		return
+	var farewell := _host_meet != null
+	_over = true
+	_close_net()
+	if farewell and _last_board != null:
+		# Wait for the goodbye to be accepted, but not for long.
+		var deadline := Time.get_ticks_msec() + 3500
+		var sent := false
+		while not sent and Time.get_ticks_msec() < deadline:
+			await get_tree().process_frame
+			if not is_instance_valid(_last_board):
+				break
+			for ev: Array in _last_board.take():
+				if ev[0] == "posted" or ev[0] == "error":
+					sent = true
+	get_tree().quit()
+
+
 func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST and _host_meet != null:
+		_quit()  # the window was closed while hosting: the same goodbye
+		return
 	# A network game does not stop because one window lost focus.
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and hud != null and _auto_pause and not paused and mode == Mode.SOLO:
 		paused = true

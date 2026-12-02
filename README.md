@@ -268,8 +268,10 @@ agree on the scoreboard tick for tick; over a simulated link with 50 to 85 ms de
 client's own position is off by less than a pixel on average, every kill arrives exactly once, and late
 joining, leaving and a full game behave; the lobby, ready, start, cancel and countdown work from both
 sides with the real buttons; a host and a joiner found each other by game code through the real meeting
-point; the address lookup works against the real STUN servers, and this PC's router keeps one port for
-all destinations, which is the kind that can be reached. A full fight with eight players costs each
+point, including a joiner who arrived after the lobby had been open for three minutes, and with the
+host's packets aimed at the address the joiner announced; a code for a game whose host has quit says the
+game has ended; the address lookup works against the real STUN servers, and this PC's router keeps one
+port for all destinations, which is the kind that can be reached. A full fight with eight players costs each
 client about 27 KB a second.
 **Not** checked, because it takes a second network: a connection between two different routers. That is
 the whole point of the game code, and one PC cannot prove it. The first real test is you and a friend in
