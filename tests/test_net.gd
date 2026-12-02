@@ -494,6 +494,7 @@ class FakeBoard:
 
 	func post(topic: String, text: String, keep: bool) -> void:
 		if not svc.online:
+			events.append(["post_failed", topic, "offline"])
 			events.append(["error", "offline"])
 			return
 		svc.posts += 1
@@ -656,7 +657,19 @@ func test_joining_fails_with_a_reason() -> void:
 	late.tick(0.016)
 	check(late.state == JoinMeet.State.FAILED and late.problem.contains("has ended"), "a game that has closed: %s" % late.problem)
 
+	# The service refusing a note mid-join stops the attempts with its own explanation.
+	var refused_host := HostMeet.new()
+	refused_host.start(FakeBoard.new(svc), {"ip": "203.0.113.5", "port": 27815}, [])
+	refused_host.tick(0.016)
+	var refused := JoinMeet.new()
+	refused.start(FakeBoard.new(svc), refused_host.code, {"ip": "198.51.100.7", "port": 40123})
+	refused.tick()
+	check(refused.state == JoinMeet.State.FOUND, "found the game")
 	svc.online = false
+	refused.announce({"ip": "198.51.100.7", "port": 40123}, 0, 0)
+	refused.tick()
+	check(refused.state == JoinMeet.State.FAILED and refused.problem == "offline", "a note the meeting point will not take ends the join with its reason: %s" % refused.problem)
+
 	var cut_off := JoinMeet.new()
 	cut_off.start(FakeBoard.new(svc), code, {})
 	cut_off.tick(0.016)

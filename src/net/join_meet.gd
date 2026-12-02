@@ -53,6 +53,10 @@ func tick(_delta: float = 0.0) -> void:
 		elif ev[0] == "message" and _nonce != 0:
 			if int(RoomCode.open(_code, ev[2]).get("n", 0)) == _nonce:
 				echoed = true
+		elif ev[0] == "post_failed" and state == State.FOUND:
+			# The host never heard this attempt, and more attempts would only press
+			# harder on a service that has just said no. Stop and say why.
+			_fail(str(ev[2]))
 
 
 ## Writes a note for one attempt: "I am coming from `public`; start opening

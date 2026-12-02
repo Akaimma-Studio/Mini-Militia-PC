@@ -14,6 +14,10 @@ extends RefCounted
 
 enum { OPENED, CLOSED, PACKET }
 
+## What a punch packet carries: a few bytes that say what they are, so the
+## far end can tell one from stray traffic if it happens to be listening.
+const PUNCH: PackedByteArray = [0x4a, 0x42, 0x70, 0x75, 0x6e, 0x63, 0x68]
+
 var is_host: bool = false
 
 var _conn: ENetConnection
@@ -95,7 +99,7 @@ func connect_many(targets: Array) -> Error:
 ## meant to be read: it makes this side's router expect traffic from there.
 func punch(ip: String, port: int) -> void:
 	if _conn != null:
-		_conn.socket_send(ip, port, PackedByteArray([0x4a, 0x42, 0x70, 0x75, 0x6e, 0x63, 0x68]))
+		_conn.socket_send(ip, port, PUNCH)
 
 
 ## Sends raw bytes from the game's socket (used to keep the router's mapping alive).

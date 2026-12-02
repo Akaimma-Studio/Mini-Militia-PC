@@ -33,6 +33,8 @@ const ATTEMPTS: Array = [
 ]
 ## How long one attempt is given.
 const ATTEMPT_MSEC := 2500
+## At the start of each attempt, how long the joiner listens on its port for the host's packets.
+const LISTEN_MSEC := 500
 ## Ticks of silence from the host before the connection counts as lost.
 const SILENCE_TICKS := 6 * 60
 
@@ -40,7 +42,8 @@ const SILENCE_TICKS := 6 * 60
 ## host, lobby, port, bind, upnp, tunnel, join, meet (use the meeting point even when bound to
 ## this PC only), room (a fixed game code), announce (joining while bound to this PC only: a
 ## stand-in public address to announce, so the note really travels), fail-tries (joining by
-## code: make this many attempts fail first),
+## code: make this many attempts fail first), public-only (joining by code: ignore the host's
+## local addresses), try-from and tries (joining by code: which attempts to make),
 ## and for automated runs: autopilot, selftest, tour, no-grab, sound, shots, shot-every,
 ## quit-after, perf, netlog, pause-at, leave-at, start-when (host: press Start once this many
 ## people are in and ready), cancel-once (host: press Cancel partway through the first countdown),
@@ -90,6 +93,16 @@ var _announced_at: int = 0
 var _fire_at: int = 0
 var _punch_until: int = 0
 var _attempt_deadline: int = 0
+var _first_attempt: int = 0
+var _last_attempt: int = 0
+var _ear: PacketPeerUDP
+var _listen_until: int = 0
+var _heard_port: int = 0
+## Over all attempts: how often the host's packets reached this PC from the
+## port it announced, from some other port, or not at all.
+var _heard_same: int = 0
+var _heard_moved: int = 0
+var _heard_none: int = 0
 var _punches_aimed: int = 0
 var _notes_counted: int = 0
 var _notes_logged: int = 0
@@ -432,7 +445,10 @@ func _join_tick() -> void:
 			if _join_meet.state == JoinMeet.State.FAILED:
 				_end(_join_meet.problem)
 			elif _join_meet.state == JoinMeet.State.FOUND:
-				_attempt = 0
+				# try-from and tries narrow the attempts down, for experiments.
+				_first_attempt = clampi(int(options.get("try-from", 0)), 0, ATTEMPTS.size() - 1)
+				_last_attempt = mini(ATTEMPTS.size() - 1, _first_attempt + maxi(1, int(options.get("tries", ATTEMPTS.size()))) - 1)
+				_attempt = _first_attempt
 				_attempt_phase = 0
 				_join_stage = 3
 		3:
@@ -445,10 +461,13 @@ func _join_tick() -> void:
 func _attempt_tick() -> void:
 	var now := Time.get_ticks_msec()
 	_join_meet.tick()
+	if _join_meet.state == JoinMeet.State.FAILED:
+		_end(_join_meet.problem)  # the meeting point refused a note
+		return
 	match _attempt_phase:
 		0:
-			_status.text = "Found game %s. Connecting ... (try %d of %d)" % [_target_text, _attempt + 1, ATTEMPTS.size()]
-			if _loopback_only() or _attempt == 0:
+			_status.text = "Found game %s. Connecting ... (try %d of %d)" % [_target_text, _attempt + 1, _last_attempt + 1]
+			if _loopback_only() or _attempt == _first_attempt:
 				_attempt_phase = 2
 			else:
 				_join_port = 30000 + randi() % 20000
@@ -464,12 +483,20 @@ func _attempt_tick() -> void:
 		2:
 			if _link != null:
 				_link.close()
-			_link = EnetLink.new()
-			var bind := "127.0.0.1" if _loopback_only() else "*"
-			if _link.open_client(bind, _join_port) != OK and _link.open_client(bind, 0) != OK:
 				_link = null
-				_end("Could not start a connection.")
-				return
+			# For the first half second the port is held by a plain socket that can
+			# hear as well as send, which the game's own connection cannot: whether
+			# the host's packets reach us, and from which port, is what tells a
+			# blocked PC from a blocked network when an attempt fails.
+			_ear = null
+			var far: Array = _join_meet.host_public
+			if not _loopback_only() and not far.is_empty() and not _join_public.is_empty():
+				_ear = PacketPeerUDP.new()
+				if _ear.bind(_join_port) != OK:
+					_ear = null
+				else:
+					_ear.set_dest_address(far[0], far[1])
+			_heard_port = 0
 			_join_meet.announce(_join_public, _attempt, ATTEMPTS[_attempt][0])
 			_announced_at = now
 			_attempt_phase = 3
@@ -479,23 +506,57 @@ func _attempt_tick() -> void:
 			if _join_meet.echoed or _join_public.is_empty() or now - _announced_at > 1500:
 				_fire_at = now + int(ATTEMPTS[_attempt][1])
 				_attempt_phase = 4
+				_attempt_tick()  # no hold-back means this very tick
 		4:
 			if now < _fire_at:
 				return
-			# The public address goes first: it is the one that must leave from the port we announced.
-			var far: Array = _join_meet.host_public
-			var targets: Array = _join_meet.candidates.duplicate()
-			if targets.has(far):
-				targets.erase(far)
-				targets.push_front(far)
-			if _attempt < int(options.get("fail-tries", 0)):
-				targets = [["127.0.0.1", 9]]  # for testing the retries: an address nobody answers at
-			if _link.connect_many(targets) != OK:
+			if _netlog:
+				print("netlog try %d fires at %d ms (own note seen back: %s)" % [_attempt + 1, Time.get_unix_time_from_system() * 1000.0 as int % 100000, _join_meet.echoed])
+			_listen_until = now + (LISTEN_MSEC if _ear != null else 0)
+			_attempt_phase = 5
+			_attempt_tick()
+		5:
+			if _ear != null:
+				_ear.put_packet(EnetLink.PUNCH)
+				while _ear.get_available_packet_count() > 0:
+					var bytes := _ear.get_packet()
+					var from := _ear.get_packet_ip().trim_prefix("::ffff:")
+					if bytes == EnetLink.PUNCH and from == str(_join_meet.host_public[0]):
+						# Keep the expected port if it was heard at all; otherwise the one it came from.
+						if _heard_port != int(_join_meet.host_public[1]):
+							_heard_port = _ear.get_packet_port()
+				if now < _listen_until:
+					return
+				_ear.close()
+				_ear = null
+				if _heard_port == 0:
+					_heard_none += 1
+				elif _heard_port == int(_join_meet.host_public[1]):
+					_heard_same += 1
+				else:
+					_heard_moved += 1
+				if _netlog:
+					print("netlog try %d heard the host: %s" % [_attempt + 1, "no" if _heard_port == 0 else ("yes, from the port it announced" if _heard_port == int(_join_meet.host_public[1]) else "yes, but from a different port")])
+			_link = EnetLink.new()
+			var bind := "127.0.0.1" if _loopback_only() else "*"
+			if _link.open_client(bind, _join_port) != OK and _link.open_client(bind, 0) != OK:
 				_link = null
 				_end("Could not start a connection.")
 				return
-			if _netlog:
-				print("netlog try %d fires at %d ms (own note seen back: %s)" % [_attempt + 1, Time.get_unix_time_from_system() * 1000.0 as int % 100000, _join_meet.echoed])
+			# The public address goes first: it is the one that must leave from the port we announced.
+			var far: Array = _join_meet.host_public
+			var targets: Array = [] if options.has("public-only") else _join_meet.candidates.duplicate()
+			targets.erase(far)
+			if not far.is_empty():
+				# If the host's packets came from another port than it announced, that
+				# port is where its router is really listening for us.
+				targets.push_front([far[0], _heard_port] if _heard_port != 0 else far)
+			if _attempt < int(options.get("fail-tries", 0)):
+				targets = [["127.0.0.1", 9]]  # for testing the retries: an address nobody answers at
+			if targets.is_empty() or _link.connect_many(targets) != OK:
+				_link = null
+				_end("Could not start a connection.")
+				return
 			_punch_until = now + 700
 			_attempt_deadline = now + ATTEMPT_MSEC
 			_join_stage = 4
@@ -504,7 +565,7 @@ func _attempt_tick() -> void:
 ## The attempt under way has failed. Starts the next one, or returns false
 ## when there are none left.
 func _next_attempt() -> bool:
-	if _room == "" or _attempt + 1 >= ATTEMPTS.size():
+	if _room == "" or _attempt >= _last_attempt:
 		return false
 	_attempt += 1
 	_attempt_phase = 0
@@ -841,7 +902,7 @@ func _client_tick() -> void:
 				if _join_meet != null:
 					_join_meet.close()
 				if _netlog and _room != "":
-					print("netlog linked on try %d of %d" % [_attempt + 1, ATTEMPTS.size()])
+					print("netlog linked on try %d of %d" % [_attempt + 1, _last_attempt + 1])
 			EnetLink.CLOSED:
 				if view != null:
 					_end("The host ended the game.")
@@ -920,8 +981,15 @@ func _no_answer() -> String:
 		return found + "The obstacle is on the host's side: their internet connection sends every link out from a different port, so nobody can aim at it (phone hotspots and some providers do this). Your own connection is the kind that can be reached, so host the game yourself and send them your code."
 	if same:
 		return found + "You and the host share one public address. On the same Wi-Fi that means the host's PC is blocking the game: they should allow Jetbrawl in Windows Firewall (Private and Public) and in any antivirus. In different homes it means your provider puts you both behind one address, which this game cannot get around."
+	var tries := _heard_same + _heard_moved + _heard_none
+	if _heard_same > 0:
+		return found + "The host's packets did reach this PC (on %d of %d tries), so the routers on both sides allow the link. What did not answer is the host's PC itself: its Windows Firewall or antivirus is blocking Jetbrawl. The host should allow it on both Private and Public networks." % [_heard_same, tries]
+	if _heard_moved > 0:
+		return found + "The host's packets reached this PC, but from a different port than the host announced (on %d of %d tries): the host's provider is moving its connections around, and the link could not be completed." % [_heard_moved, tries]
+	if tries > 0:
+		return found + "Nothing sent by the host reached this PC in %d tries, although both connections look able to link directly. The networks between the two of you are not letting a direct link through. Swapping who hosts is worth one try." % tries
 	if host_nat == "ok":
-		return found + "Both internet connections look able to link directly, and %d tries were made, but the networks in between did not let the two games meet. Some providers' networks do this. Swapping who hosts is worth one try; it is also worth the host checking that Windows Firewall and any antivirus allow Jetbrawl." % ATTEMPTS.size()
+		return found + "Both internet connections look able to link directly, but the two games could not meet."
 	return found + "The host's game could not work out its own public address, so yours could not aim at it. Host the game yourself and send them your code."
 
 
