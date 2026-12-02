@@ -16,6 +16,10 @@ var problem: String = ""
 var candidates: Array = []
 ## The host's public address, if it has one: [ip, port] or [].
 var host_public: Array = []
+## What the host said about its own connection: "ok", "changes" or "unknown".
+var host_nat: String = "unknown"
+## True when the host's public address is the same as ours.
+var same_address: bool = false
 
 var _board: Object
 var _code: String = ""
@@ -72,6 +76,8 @@ func _answer(text: String, reached: bool) -> void:
 	# Behind the same router (same public address) the local addresses are the
 	# way in, and going out and back through the router often is not.
 	var same_place: bool = not host_public.is_empty() and not _mine.is_empty() and host_public[0] == _mine["ip"]
+	same_address = same_place
+	host_nat = str(note.get("nat", "unknown"))
 	if host_public.is_empty() or same_place or _mine.is_empty():
 		candidates = local.duplicate()
 		if not host_public.is_empty():

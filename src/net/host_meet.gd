@@ -34,10 +34,14 @@ var _listening: bool = false
 
 ## `public` is {ip, port} as the internet sees the game's port, or {} if unknown.
 ## `local` is a list of [ip, port] on the local network.
-func start(board: Object, public: Dictionary, local: Array, p_code: String = "") -> void:
+## `nat` says what kind of connection the host found itself on: "ok" (one
+## public port for everyone, so it can be reached), "changes" (a different
+## port per destination, so it cannot) or "unknown". A joiner that fails to
+## get in uses it to say which side is the obstacle.
+func start(board: Object, public: Dictionary, local: Array, p_code: String = "", nat: String = "unknown") -> void:
 	_board = board
 	code = p_code if p_code != "" else RoomCode.make()
-	_note = {"jb": 1, "lan": local}
+	_note = {"jb": 1, "lan": local, "nat": nat}
 	if not public.is_empty():
 		_note["pub"] = [public["ip"], public["port"]]
 	_board.listen(RoomCode.topic(code, "join"))

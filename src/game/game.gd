@@ -73,6 +73,12 @@ var _room: String = ""
 var _join_port: int = 0
 var _punch_ticks: int = 0
 var _punches_aimed: int = 0
+var _notes_counted: int = 0
+var _players_at_note: int = 0
+var _arrival_wait: float = 0.0
+var _blocked_note: String = ""
+var _host_nat_seen: String = "unknown"
+var _same_address_seen: bool = false
 var _port: int = NetProto.DEFAULT_PORT
 var _tunnel_code: String = ""
 var _server_peer: int = 0
@@ -234,8 +240,11 @@ func _start_host_meet(public: Dictionary) -> void:
 	else:
 		for a in JoinCode.local_addresses().slice(0, 3):
 			local.append([a, _port])
+	var nat := "unknown"
+	if _stun != null and _stun.ok:
+		nat = "changes" if _stun.changes_port else "ok"
 	_host_meet = HostMeet.new()
-	_host_meet.start(_board, public, local, RoomCode.clean(str(options.get("room", ""))))
+	_host_meet.start(_board, public, local, RoomCode.clean(str(options.get("room", ""))), nat)
 	# Closing the window should still say goodbye first (see _quit).
 	get_tree().auto_accept_quit = false
 
@@ -258,6 +267,19 @@ func _host_meet_tick() -> void:
 		_punches_aimed += 1
 		if not _loopback_only():
 			_link.punch(target[0], target[1])
+	# Somebody announced themselves: if nobody new is in a quarter of a minute
+	# later, they did not get through, and the host should hear about it.
+	if _host_meet.notes_seen > _notes_counted:
+		_notes_counted = _host_meet.notes_seen
+		_players_at_note = _server.player_count()
+		_arrival_wait = 16.0
+	elif _arrival_wait > 0.0:
+		_arrival_wait -= dt
+		if _server.player_count() > _players_at_note:
+			_arrival_wait = 0.0
+			_blocked_note = ""
+		elif _arrival_wait <= 0.0:
+			_blocked_note = "Someone tried to join with your code and could not get through. On this PC, make sure Windows Firewall and any antivirus allow Jetbrawl (on both Private and Public networks)."
 	_keepalive_left -= dt
 	if _keepalive_left <= 0.0 and _stun != null and _stun.ok and not _stun.keepalive_to.is_empty():
 		_keepalive_left = 15.0
@@ -496,6 +518,9 @@ func _show_lobby() -> void:
 		elif meeting and _host_meet.state == HostMeet.State.FAILED:
 			notes = _host_meet.problem + " Until it can be reached, only friends on your own network can join, with the codes above."
 			manual = true
+		elif meeting and _blocked_note != "":
+			notes = _blocked_note
+			manual = true
 		elif meeting and _host_meet.problem != "":
 			notes = "Friends anywhere can join with the game code. (Reconnecting to the meeting point ...)"
 		elif meeting and _stun != null and _stun.ok and _stun.changes_port:
@@ -557,6 +582,8 @@ func _close_net() -> void:
 		if is_inside_tree():
 			get_tree().auto_accept_quit = true
 	if _join_meet != null:
+		_host_nat_seen = _join_meet.host_nat
+		_same_address_seen = _join_meet.same_address
 		_join_meet.close()
 		_join_meet = null
 	if _upnp != null:
@@ -779,12 +806,24 @@ func _client_tick() -> void:
 
 
 ## Why a connection attempt came to nothing, as far as can be told from here.
+## Both sides have looked at their own connection, so this can usually name
+## the side that is in the way.
 func _no_answer() -> String:
 	if _room == "":
 		return "Nobody answered at %s. Check the code, and that the host has let the game through their firewall." % _target_text
-	if _stun != null and _stun.ok and _stun.changes_port:
-		return "Found game %s, but could not connect. Your own router sends every connection out from a different port, which rules out a direct link from this network. Try from another connection, or host the game yourself." % _target_text
-	return "Found game %s, but could not connect to it. One of the two routers is not letting a direct link through, or the host has not let the game through their firewall." % _target_text
+	var found := "Found game %s, but could not connect to it. " % _target_text
+	var mine_changes := _stun != null and _stun.ok and _stun.changes_port
+	var host_nat := _join_meet.host_nat if _join_meet != null else _host_nat_seen
+	var same := _join_meet.same_address if _join_meet != null else _same_address_seen
+	if mine_changes:
+		return found + "The obstacle is on your side: your internet connection sends every link out from a different port, so nobody can aim at you (phone hotspots and some providers do this). Try another connection, or host the game yourself with the router option in the lobby."
+	if host_nat == "changes":
+		return found + "The obstacle is on the host's side: their internet connection sends every link out from a different port, so nobody can aim at it (phone hotspots and some providers do this). Your own connection is the kind that can be reached, so host the game yourself and send them your code."
+	if same:
+		return found + "You and the host share one public address. On the same Wi-Fi that means the host's PC is blocking the game: they should allow Jetbrawl in Windows Firewall (Private and Public) and in any antivirus. In different homes it means your provider puts you both behind one address, which this game cannot get around."
+	if host_nat == "ok":
+		return found + "Both internet connections look able to link directly, so the likeliest obstacle is the host's PC: they should allow Jetbrawl in Windows Firewall (Private and Public networks) and in any antivirus or security program. Hosting it yourself and sending them your code is worth trying too."
+	return found + "The host's game could not work out its own public address, so yours could not aim at it. Host the game yourself and send them your code."
 
 
 func _present() -> void:

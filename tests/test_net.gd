@@ -563,6 +563,16 @@ func test_host_and_joiner_find_each_other_through_the_meeting_point() -> void:
 	joiner.tick(0.016)
 	check(joiner.state == JoinMeet.State.FOUND, "the joiner found the game (%s)" % joiner.problem)
 	check(joiner.candidates == [["203.0.113.5", 27815]], "and was told to try the host's public address: %s" % str(joiner.candidates))
+	check(joiner.host_nat == "unknown" and not joiner.same_address, "it knows nothing yet about the host's kind of connection")
+	# A host that has examined its own connection passes the verdict on, so a failed joiner can name the side at fault.
+	var picky := HostMeet.new()
+	var elsewhere := FakeService.new()
+	picky.start(FakeBoard.new(elsewhere), {"ip": "203.0.113.77", "port": 27815}, [], "", "changes")
+	picky.tick(0.016)
+	var unlucky := JoinMeet.new()
+	unlucky.start(FakeBoard.new(elsewhere), picky.code, {"ip": "198.51.100.7", "port": 40123})
+	unlucky.tick(0.016)
+	check(unlucky.state == JoinMeet.State.FOUND and unlucky.host_nat == "changes", "the joiner learns that the host cannot be reached directly (%s)" % unlucky.host_nat)
 
 	var fired: Array = host.tick(0.016)
 	check(fired == [["198.51.100.7", 40123]], "the host aims a packet at where the joiner is coming from: %s" % str(fired))
@@ -599,6 +609,7 @@ func test_two_players_behind_one_router_are_pointed_at_the_local_address() -> vo
 	joiner.start(FakeBoard.new(svc), host.code, {"ip": "203.0.113.5", "port": 51000})
 	joiner.tick(0.016)
 	check(joiner.candidates.size() == 2 and joiner.candidates[0] == ["192.168.1.20", 27815], "local address first: %s" % str(joiner.candidates))
+	check(joiner.same_address, "and it knows the two share a public address")
 	# A joiner who could not work out its own address tries both as well.
 	var blind := JoinMeet.new()
 	blind.start(FakeBoard.new(svc), host.code, {})
