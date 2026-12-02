@@ -226,6 +226,12 @@ func _open_host_link() -> bool:
 	if options.has("upnp"):
 		_upnp = UpnpPort.new()
 		_upnp.open(_port)
+	elif options.has("upnp-refused"):
+		# For checking the lobby's wording without touching a router: behave as
+		# if the router had been asked and had said no.
+		_upnp = UpnpPort.new()
+		_upnp.state = UpnpPort.State.FAILED
+		_upnp.problem = "The router answered but does not offer port opening."
 	_refresh_codes()
 	return true
 
@@ -504,35 +510,38 @@ func _show_lobby() -> void:
 		var notes := ""
 		var manual := false
 		var meeting := _uses_meeting_point()
+		# First, how the game code is doing: that is the way in that matters.
+		if not meeting:
+			notes = "These codes work on your own Wi-Fi or network."
+			manual = true
+		elif _waiting_for_stun or _host_meet == null or _host_meet.state == HostMeet.State.STARTING:
+			notes = "Setting up your game code ..."
+		elif _host_meet.state == HostMeet.State.FAILED:
+			notes = _host_meet.problem + " Until it can be reached, only friends on your own network can join, with the codes above."
+			manual = true
+		elif _blocked_note != "":
+			notes = _blocked_note
+			manual = true
+		elif _host_meet.problem != "":
+			notes = "Friends anywhere can join with the game code. (Reconnecting to the meeting point ...)"
+		elif _stun != null and _stun.ok and _stun.changes_port:
+			notes = "The game code is live, but this router sends every connection out from a different port, so friends on other networks may not get through. If they cannot, try one of these:"
+			manual = true
+		elif _stun != null and not _stun.ok:
+			notes = "The game code is live for friends on your own network. This PC's public address could not be found, so friends elsewhere may not get through. If they cannot, try one of these:"
+			manual = true
+		else:
+			notes = "Friends anywhere can join with the game code. It works while this lobby or the game is open."
+		# The router and tunnel options are a fallback. What they are doing is only
+		# worth saying while they are on offer, or when the host has just used one;
+		# a router that refuses must never read as "the game code is not working".
 		if _lobby_note != "":
 			notes = _lobby_note
 			manual = true
-		elif _upnp != null and _upnp.state == UpnpPort.State.WORKING:
-			notes = "Asking the router to open port %d..." % _port
-			manual = true
-		elif _upnp != null and _upnp.state == UpnpPort.State.FAILED:
-			notes = _upnp.problem
-			manual = true
-		elif meeting and (_waiting_for_stun or _host_meet == null or _host_meet.state == HostMeet.State.STARTING):
-			notes = "Setting up your game code ..."
-		elif meeting and _host_meet.state == HostMeet.State.FAILED:
-			notes = _host_meet.problem + " Until it can be reached, only friends on your own network can join, with the codes above."
-			manual = true
-		elif meeting and _blocked_note != "":
-			notes = _blocked_note
-			manual = true
-		elif meeting and _host_meet.problem != "":
-			notes = "Friends anywhere can join with the game code. (Reconnecting to the meeting point ...)"
-		elif meeting and _stun != null and _stun.ok and _stun.changes_port:
-			notes = "The game code is live, but this router sends every connection out from a different port, so friends on other networks may not get through. If they cannot, try one of these:"
-			manual = true
-		elif meeting and _stun != null and not _stun.ok:
-			notes = "The game code is live for friends on your own network. This PC's public address could not be found, so friends elsewhere may not get through. If they cannot, try one of these:"
-			manual = true
-		elif meeting:
-			notes = "Friends anywhere can join with the game code. It works while this lobby or the game is open."
-		else:
-			notes = "These codes work on your own Wi-Fi or network."
+		elif manual and _upnp != null and _upnp.state == UpnpPort.State.WORKING:
+			notes = "Asking the router to open port %d ..." % _port
+		elif manual and _upnp != null and _upnp.state == UpnpPort.State.FAILED:
+			notes += " (Asking the router did not help: " + _upnp.problem + ")"
 		state["notes"] = notes
 		state["show_manual"] = manual
 	else:

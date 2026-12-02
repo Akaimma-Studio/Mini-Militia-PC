@@ -21,8 +21,6 @@ var _main: VBoxContainer
 var _host: VBoxContainer
 var _join: VBoxContainer
 var _bots: SpinBox
-var _upnp: CheckBox
-var _tunnel: LineEdit
 var _code: LineEdit
 var _join_note: Label
 var _settings := ConfigFile.new()
@@ -102,16 +100,7 @@ func _ready() -> void:
 	_bots.value = int(_settings.get_value("host", "bots", 3))
 	bots_row.add_child(_bots)
 	_host.add_child(bots_row)
-	_host.add_child(_help("Next you get a lobby with a game code to send to your friends, wherever they are. The two settings below are only for the rare router that will not let a direct link through:"))
-	_upnp = CheckBox.new()
-	_upnp.text = "Ask my router to let them in (UPnP)"
-	_upnp.button_pressed = bool(_settings.get_value("host", "upnp", false))
-	_host.add_child(_upnp)
-	_host.add_child(_help("or run a tunnel program (for example playit.gg: a UDP tunnel to port %d on this PC) and paste the public address it gives you:" % NetProto.DEFAULT_PORT))
-	_tunnel = LineEdit.new()
-	_tunnel.placeholder_text = "example.host:12345  (optional)"
-	_tunnel.text = str(_settings.get_value("host", "tunnel", ""))
-	_host.add_child(_tunnel)
+	_host.add_child(_help("Next you get a lobby with a game code to send to your friends, wherever they are. They type it into Join a game. Nothing else to set up."))
 	_host.add_child(_button("Open the lobby", _start_hosting))
 	_host.add_child(_button("Back", func() -> void: _show(_main)))
 
@@ -179,14 +168,12 @@ func _show(which: VBoxContainer) -> void:
 
 func _start_hosting() -> void:
 	_settings.set_value("host", "bots", int(_bots.value))
-	_settings.set_value("host", "upnp", _upnp.button_pressed)
-	_settings.set_value("host", "tunnel", _tunnel.text.strip_edges())
-	var o := {"host": "true", "lobby": "true", "bots": str(int(_bots.value))}
-	if _upnp.button_pressed:
-		o["upnp"] = "true"
-	if _tunnel.text.strip_edges() != "":
-		o["tunnel"] = _tunnel.text.strip_edges()
-	_go(o)
+	# Settings left by an older version, which offered these here.
+	if _settings.has_section_key("host", "upnp"):
+		_settings.erase_section_key("host", "upnp")
+	if _settings.has_section_key("host", "tunnel"):
+		_settings.erase_section_key("host", "tunnel")
+	_go({"host": "true", "lobby": "true", "bots": str(int(_bots.value))})
 
 
 func _start_joining() -> void:
