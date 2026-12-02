@@ -70,6 +70,8 @@ func poll(delta: float = 0.0) -> Array:
 			_was_open = true
 			_retry_step = 2.0
 			_ws.set_no_delay(true)
+			if is_host:
+				print("host: connected to the relay")
 		while _ws.get_available_packet_count() > 0:
 			var bytes := _ws.get_packet()
 			if _ws.was_string_packet() or bytes.is_empty():
@@ -89,6 +91,7 @@ func poll(delta: float = 0.0) -> Array:
 		problem = _why(code, reason, _was_open)
 		_was_open = false
 		if is_host:
+			print("host: the relay connection closed (%s); will reopen it" % problem)
 			for id: int in _joiners:
 				out.append([CLOSED, PEER_BASE + id])
 			_joiners.clear()
@@ -136,6 +139,10 @@ func _open() -> void:
 	_ws.outbound_buffer_size = 1 << 20
 	_ws.max_queued_packets = 8192
 	_ws.handshake_headers = PackedStringArray(["User-Agent: Jetbrawl"])
+	# A quiet connection is kept alive with protocol pings, which the relay's
+	# service answers by itself and does not count against the allowance.
+	if "heartbeat_interval" in _ws:
+		_ws.set("heartbeat_interval", 20.0)
 	_was_open = false
 	_going = false
 	if _ws.connect_to_url(_url) != OK:
@@ -173,5 +180,5 @@ static func _why(code: int, reason: String, was_open: bool) -> String:
 		4000:
 			return "Another copy of this game took over as host."
 	if not was_open:
-		return "Could not reach the relay. Check your internet connection."
+		return "Could not reach the relay. Check your internet connection; it is also possible that the relay's daily allowance is used up, which clears at midnight UTC."
 	return "The connection to the relay was lost%s." % ("" if reason == "" else " (" + reason + ")")
