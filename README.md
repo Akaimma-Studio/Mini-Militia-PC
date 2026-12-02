@@ -255,8 +255,26 @@ plus that guesswork; there is no extra rewinding for high-ping players yet.
 
 ## Building a standalone .exe
 
-Not set up yet. It needs Godot's export templates (a separate download of roughly 1 GB) and an export preset;
-planned for Milestone 5. Until then the game runs through Godot as shown above.
+```powershell
+.\build.bat
+```
+
+This writes `build\Jetbrawl\Jetbrawl.exe` (one file, about 110 MB, the engine and the game together) and
+`build\Jetbrawl-win64.zip` (about 38 MB: the exe and a short `README.txt` for players). Send someone the zip;
+they unzip it and double-click the exe. They do not need Godot.
+
+- It needs Godot's export templates for the installed version, once: in the Godot editor, *Editor > Manage
+  Export Templates*, or unpack the official `.tpz` (1.3 GB) into
+  `%APPDATA%\Godot\export_templates\4.7.2.stable`. Only the two `windows_*_x86_64.exe` files and
+  `version.txt` are used.
+- The exe is not signed, so Windows shows "Windows protected your PC" the first time: *More info*, then
+  *Run anyway*.
+- Everyone in a network game needs the same build; a host turns away a copy with different rules.
+- The exe takes the same options as `play.bat`, after a bare `--`:  `Jetbrawl.exe -- --bots=7`.
+- `build\` is not committed (the exe is over GitHub's file size limit); a build belongs in a release.
+
+Checked: the built exe, unzipped into an empty folder, passes the 24 input checks, hosts and joins over
+loopback, and draws the menu and a round the same as the editor run.
 
 ## Project layout
 
