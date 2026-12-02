@@ -172,7 +172,7 @@ tweaks. Each one is a short recipe that is easy to change, and loudness per soun
 
 Runs without opening a window and exits non-zero on failure. Two parts:
 
-- **Simulation tests** (`tests/`, 125 checks): movement, jumping, jetpack and fuel; walking up and down
+- **Simulation tests** (`tests/`, 128 checks): movement, jumping, jetpack and fuel; walking up and down
   slopes, kerbs, steep faces and thin rock; caves; launch pads, rings, teleporters, hazards, barrels, crates
   and moving platforms; fire rate, magazines and
   reloads; head and body hits, range falloff, crouching; every weapon class, switching, reserve ammo;
@@ -210,15 +210,22 @@ the top of [src/sim/map_loader.gd](src/sim/map_loader.gd). Burrow Hill is genera
 ## Hosting and multiplayer
 
 Up to eight players, counting bots. One person hosts; their PC runs the match and decides everything
-(movement, hits, kills). Everyone else joins it, at any point in a round.
+(movement, hits, kills). Everyone else joins it.
 
-**To host:** menu, *Host a game*, *Start hosting*. Your join code is shown when the round starts and again
-whenever you press Esc (C copies it). The first time, Windows asks whether to let Godot through the
-firewall: allow it on private networks, or nobody can reach you. When a person joins a full game, a bot
-steps aside for them.
+**To host:** menu, *Host a game*, *Open the lobby*. The lobby shows your join codes, each with a **Copy**
+button: send one to your friends. As they arrive they appear in the list, and each presses **I am ready**.
+When everyone is ready, **Start game** lights up; pressing it counts down from 5 and the round begins for
+everybody at once. Someone un-readying, or a newcomer walking in, stops the countdown; the host can also
+cancel it. The first time you host, Windows asks whether to let the game through the firewall: allow it
+on private networks, or nobody can reach you.
 
-**To join:** menu, *Join a game*, type the code. Codes are 8 or 12 letters and digits and never contain
-0, 1, I or O; a mistyped one is caught before anything is sent.
+**To join:** menu, *Join a game*, type the code. You land in the host's lobby; press **I am ready**. If
+the round has already started you go straight in instead, and when the game is full a bot steps aside
+for you. Codes are 8 or 12 letters and digits and never contain 0, 1, I or O; a mistyped one is caught
+before anything is sent.
+
+In the lobby the host can also press **Ask my router (UPnP)** or paste a tunnel address, without going
+back to the menu; a new code appears when it works. During a match, Esc shows the codes again.
 
 Which code works depends on where your friends are:
 
@@ -312,6 +319,9 @@ Used by the tests and for taking screenshots. They never grab the mouse and are 
 | `--quit-after=N` | Exit after N ticks (60 per second) |
 | `--perf` | Print frame-time numbers on exit (use with `--quit-after`) |
 | `--bind=127.0.0.1` | With `--host`: accept connections from this PC only (no firewall prompt) |
+| `--lobby` | With `--host`: open a lobby first instead of starting the round at once |
+| `--start-when=N` | With `--lobby`: press Start as soon as N people have joined and are ready |
+| `--ready` or `--ready=N` | With `--join`: say ready at once, or at tick N |
 | `--netlog` | Print the scoreboard every ten seconds, to compare a host with its clients |
 | `--pause-at=N` | Open the in-game menu at tick N, to capture it |
 | `--menu=host`, `--menu-shot=FILE`, `--menu-auto=STEP` | Open the front menu on a panel, save a picture of it, or work it unattended |
@@ -328,6 +338,6 @@ Example, from Git Bash: `tools/godot.sh -w --resolution 1280x720 -- --autopilot 
 | --- | --- | --- |
 | 1. Playable prototype | Movement, jump, jetpack, mouse aim, one weapon, one map, health and death | Done |
 | 2. Complete combat | Weapons, switching, ammo, grenades, explosions, melee, pickups, armor, rounds; sound brought forward | Done, awaiting a playtest |
-| 3. Multiplayer | Hosting, joining mid-match, prediction and reconciliation, server-authoritative combat | Built; tested on one PC and over a simulated bad link. Needs a match between two PCs |
+| 3. Multiplayer | Hosting, a lobby with ready and countdown, joining mid-match, prediction and reconciliation, server-authoritative combat | Built; tested on one PC and over a simulated bad link. Needs a match between two PCs |
 | 4. Internet play | Join codes, tunnel addresses, router port opening (UPnP), ping display, timeouts | Built; the internet paths (UPnP, a real tunnel) have not been tried yet |
 | 5. Polish | Team mode, menus, key remapping, settings, .exe build | Planned |

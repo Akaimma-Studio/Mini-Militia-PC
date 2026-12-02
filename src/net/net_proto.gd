@@ -2,13 +2,15 @@ class_name NetProto
 extends RefCounted
 ## What travels between a server and its clients, and how it is packed.
 ##
-## Client to server: HELLO once, then INPUT every tick (the last few frames
-## each time, so a lost packet costs nothing).
-## Server to client: WELCOME or REFUSE once, SNAPSHOT a few times a second (the
-## whole simulation state plus everyone's current input), and EVENTS whenever
-## something happened (reliable, so no kill ever goes missing).
+## Client to server: HELLO once, READY whenever the player changes their mind
+## in the lobby, then INPUT every tick (the last few frames each time, so a
+## lost packet costs nothing).
+## Server to client: WELCOME or REFUSE once, LOBBY while the game has not
+## started (who is here, who is ready, the countdown), SNAPSHOT a few times a
+## second (the whole simulation state plus everyone's current input), and
+## EVENTS whenever something happened (reliable, so no kill ever goes missing).
 
-const VERSION := 1
+const VERSION := 2
 const DEFAULT_PORT := 27815
 const MAX_PLAYERS := 8
 ## Frames of input sent in every packet.
@@ -23,7 +25,11 @@ const PREDICTED: Array[StringName] = [
 	&"dry_fire", &"switch", &"throw", &"melee", &"pad", &"ring", &"teleport",
 ]
 
-enum Msg { HELLO = 1, WELCOME = 2, REFUSE = 3, INPUT = 4, SNAPSHOT = 5, EVENTS = 6 }
+enum Msg { HELLO = 1, WELCOME = 2, REFUSE = 3, INPUT = 4, SNAPSHOT = 5, EVENTS = 6, LOBBY = 7, READY = 8 }
+## Where a hosted game is: waiting in the lobby, counting down, or being played.
+enum Phase { LOBBY = 0, COUNTDOWN = 1, PLAYING = 2 }
+## Seconds between the host pressing Start and the round beginning.
+const COUNTDOWN_SECONDS := 5
 
 
 static func put_frame(b: StreamPeerBuffer, f: InputFrame) -> void:

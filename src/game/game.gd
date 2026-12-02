@@ -25,9 +25,10 @@ const CONNECT_TICKS := 8 * 60
 const SILENCE_TICKS := 6 * 60
 
 ## Command-line options (see README): bots, skill, map, kills, seed, name, volume, zoom, spawn,
-## host, port, bind, upnp, tunnel, join,
+## host, lobby, port, bind, upnp, tunnel, join,
 ## and for automated runs: autopilot, selftest, tour, no-grab, sound, shots, shot-every,
-## quit-after, perf, netlog, pause-at, leave-at.
+## quit-after, perf, netlog, pause-at, leave-at, start-when (host: press Start once this many
+## people are in and ready), ready (client: say ready at once).
 var options: Dictionary = {}
 
 var mode: Mode = Mode.SOLO
@@ -57,6 +58,9 @@ var _tunnel_code: String = ""
 var _server_peer: int = 0
 var _wait_ticks: int = 0
 var _status: Label
+var _lobby: Lobby
+var _was_in_lobby: bool = false
+var _said_ready: bool = false
 var _target_text: String = ""
 var _over: bool = false
 var _netlog: bool = false
@@ -130,6 +134,12 @@ func _ready() -> void:
 		mode = Mode.HOST
 		if not _start_host(map_id):
 			return
+		if options.has("lobby"):
+			# People gather first; the round starts when the host says so.
+			_server.host_id = local_id
+			_server.open_lobby()
+			_open_lobby()
+			return
 	_start_presentation()
 
 
@@ -180,6 +190,8 @@ func _refresh_codes() -> void:
 			_tunnel_code = code if code != "" else tunnel
 	if _tunnel_code != "-":
 		join_codes.append(["Tunnel", _tunnel_code])
+	# Usually one. A PC with a second adapter (a VPN, a virtual machine) gets two,
+	# and only one of them is the real network, so both are offered.
 	for a in JoinCode.local_addresses().slice(0, 2):
 		join_codes.append(["Same network", JoinCode.encode(a, _port)])
 	if hud != null:
@@ -230,6 +242,82 @@ func _start_client() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 
+# --- The lobby -------------------------------------------------------------------
+
+func _open_lobby() -> void:
+	if _lobby != null:
+		return
+	if _status != null:
+		_status.get_parent().queue_free()
+		_status = null
+	_was_in_lobby = true
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	_lobby = Lobby.new()
+	_lobby.is_host = mode == Mode.HOST
+	layer.add_child(_lobby)
+	_lobby.leave_pressed.connect(func() -> void: _end(""))
+	if mode == Mode.HOST:
+		_lobby.start_pressed.connect(func() -> void: _server.start())
+		_lobby.cancel_pressed.connect(func() -> void: _server.cancel())
+		_lobby.upnp_pressed.connect(_lobby_upnp)
+		_lobby.tunnel_entered.connect(_lobby_tunnel)
+	else:
+		_lobby.ready_changed.connect(func(ready: bool) -> void: _client.set_ready(ready))
+	_show_lobby()
+
+
+func _close_lobby() -> void:
+	if _lobby != null:
+		_lobby.get_parent().queue_free()
+		_lobby = null
+
+
+func _lobby_upnp() -> void:
+	if _upnp == null:
+		_upnp = UpnpPort.new()
+		_upnp.open(_port)
+
+
+func _lobby_tunnel(address: String) -> void:
+	options["tunnel"] = address
+	_tunnel_code = ""
+	_refresh_codes()
+
+
+func _show_lobby() -> void:
+	if _lobby == null:
+		return
+	var state := {"tick_rate": _tuning.tick_rate, "my_id": local_id}
+	if mode == Mode.HOST:
+		state["phase"] = _server.phase
+		state["countdown"] = _server.countdown_left
+		state["players"] = _server.lobby_players()
+		state["codes"] = join_codes
+		state["can_upnp"] = _upnp == null
+		var notes := ""
+		var far := false
+		for row: Array in join_codes:
+			if row[0] != "Same network":
+				far = true
+		if _upnp != null and _upnp.state == UpnpPort.State.WORKING:
+			notes = "Asking the router to open port %d..." % _port
+		elif _upnp != null and _upnp.state == UpnpPort.State.FAILED:
+			notes = _upnp.problem
+		elif far:
+			notes = "Friends on another network use the Internet or Tunnel code. The Same network code only works on your own Wi-Fi."
+		else:
+			notes = "These codes only work on your own Wi-Fi or network. For friends somewhere else:"
+		state["notes"] = notes
+	else:
+		state["phase"] = _client.lobby.get("phase", NetProto.Phase.LOBBY)
+		state["countdown"] = _client.lobby.get("countdown", 0)
+		state["players"] = _client.lobby.get("players", [])
+		state["my_id"] = _client.my_id
+		state["joined"] = _target_text
+	_lobby.show_state(state)
+
+
 ## Ends the session. With a menu to go back to, hands over to it; when the
 ## game was started straight into a session from the command line, exits.
 func _end(message: String) -> void:
@@ -257,6 +345,7 @@ func _close_net() -> void:
 # --- Presentation ----------------------------------------------------------------
 
 func _start_presentation() -> void:
+	_close_lobby()
 	if _status != null:
 		_status.get_parent().queue_free()
 		_status = null
@@ -350,8 +439,21 @@ func _local_tick() -> void:
 					_server.peer_left(ev[1])
 				EnetLink.PACKET:
 					_server.packet(ev[1], ev[2])
-		if _upnp != null and _upnp.state != UpnpPort.State.WORKING and sim.tick % 30 == 0:
+		if _upnp != null and _upnp.state != UpnpPort.State.WORKING and _ticks_run % 30 == 0:
 			_refresh_codes()
+		if view == null:
+			# In the lobby: nothing is simulated until the countdown has run out.
+			if options.has("start-when") and _server.phase == NetProto.Phase.LOBBY \
+					and _server.player_count() >= int(options["start-when"]):
+				_server.start()
+			_server.step(_inputs)
+			if _server.phase == NetProto.Phase.PLAYING:
+				_start_presentation()
+			else:
+				_show_lobby()
+				if _shots_dir != "" and _ticks_run % _shot_every == 0:
+					_save_shot(_ticks_run, "lobby")
+			return
 	_inputs.clear()
 	_inputs[local_id] = _sample(sim.players[local_id])
 	for id: int in _bots:
@@ -375,7 +477,12 @@ func _client_tick() -> void:
 				_server_peer = ev[1]
 				_client.connected()
 			EnetLink.CLOSED:
-				_end("The host ended the game." if view != null else "Nobody answered at %s. Check the code, and that the host has let the game through their firewall." % _target_text)
+				if view != null:
+					_end("The host ended the game.")
+				elif _was_in_lobby:
+					_end("The host closed the lobby.")
+				else:
+					_end("Nobody answered at %s. Check the code, and that the host has let the game through their firewall." % _target_text)
 				return
 			EnetLink.PACKET:
 				_client.packet(ev[2])
@@ -391,6 +498,18 @@ func _client_tick() -> void:
 			sim = _client.sim
 			local_id = _client.my_id
 			_start_presentation()
+		elif not _client.lobby.is_empty():
+			# The host has not started yet: wait in the lobby with everyone else.
+			local_id = _client.my_id
+			_open_lobby()
+			_show_lobby()
+			if options.has("ready") and not _said_ready and _ticks_run >= int(options["ready"]):
+				_said_ready = true
+				_client.set_ready(true)
+			if _shots_dir != "" and _ticks_run % _shot_every == 0:
+				_save_shot(_ticks_run, "lobby")
+			if _client.silent_ticks > SILENCE_TICKS:
+				_end("The connection to the host was lost.")
 		elif _wait_ticks > CONNECT_TICKS:
 			_end("Nobody answered at %s. Check the code, and that the host has let the game through their firewall." % _target_text)
 		return
@@ -429,6 +548,9 @@ func _present() -> void:
 
 ## One line per player, for comparing what a host and its clients each believe.
 func _print_netlog(label: String) -> void:
+	if view == null:
+		print("netlog %s %s still in the lobby" % [Mode.keys()[mode], label])
+		return
 	var rows: Array[String] = []
 	for id in sim.order:
 		var p: PlayerState = sim.players[id]
@@ -469,8 +591,13 @@ func _process(_delta: float) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if hud == null:
-		if event.is_action_pressed(&"pause"):
-			_end("")  # Esc while still joining: give up
+		# Esc gives up while still connecting. In the lobby it does nothing: a
+		# slip of the finger should not throw everyone out; Leave is a button.
+		if event.is_action_pressed(&"pause") and _lobby == null:
+			_end("")
+		elif event.is_action_pressed(&"fullscreen"):
+			var windowed := DisplayServer.window_get_mode() != DisplayServer.WINDOW_MODE_FULLSCREEN
+			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if windowed else DisplayServer.WINDOW_MODE_WINDOWED)
 		return
 	if event.is_action_pressed(&"pause"):
 		paused = not paused
@@ -526,10 +653,10 @@ func _print_perf() -> void:
 		float(_tick_usec_total) / maxf(1.0, float(_tick_count)) / 1000.0, DisplayServer.screen_get_refresh_rate()])
 
 
-func _save_shot(tick: int) -> void:
+func _save_shot(tick: int, prefix: String = "tick") -> void:
 	await RenderingServer.frame_post_draw
 	var image := get_viewport().get_texture().get_image()
-	var path := _shots_dir.path_join("tick_%05d.png" % tick)
+	var path := _shots_dir.path_join("%s_%05d.png" % [prefix, tick])
 	var err := image.save_png(path)
 	if err != OK:
 		push_error("Could not save screenshot to %s (error %d)" % [path, err])

@@ -19,11 +19,20 @@ var drop: Callable
 ## a person joins a full game.
 var bots: Dictionary = {}
 var max_players: int = NetProto.MAX_PLAYERS
-## peer -> {id, name, frames: {seq: InputFrame}, applied, last}
+## peer -> {id, name, ready, frames: {seq: InputFrame}, applied, last}
 var peers: Dictionary = {}
+## PLAYING unless open_lobby() was called: then people gather first, say they
+## are ready, and the host starts a countdown.
+var phase: NetProto.Phase = NetProto.Phase.PLAYING
+## Ticks left on the countdown.
+var countdown_left: int = 0
+## The player who lives on the server itself and presses Start.
+var host_id: int = 1
 
 var _carry: Array[Dictionary] = []
 var _last_id: int = 0
+var _lobby_changed: bool = true
+var _lobby_ticks: int = 0
 var _idle := InputFrame.new()
 var _rules := NetProto.rules_hash()
 
@@ -42,6 +51,108 @@ func packet(peer: int, bytes: PackedByteArray) -> void:
 			_hello(peer, b)
 		NetProto.Msg.INPUT:
 			_input(peer, b)
+		NetProto.Msg.READY:
+			if peers.has(peer) and phase != NetProto.Phase.PLAYING and b.get_size() >= 2:
+				peers[peer]["ready"] = b.get_u8() != 0
+				_lobby_changed = true
+
+
+# --- The lobby ---------------------------------------------------------------
+
+## Holds the match until the host starts it. Call before anyone connects.
+func open_lobby() -> void:
+	phase = NetProto.Phase.LOBBY
+	_lobby_changed = true
+
+
+## True when every person who has joined has said they are ready. The host
+## and the bots always count as ready.
+func everyone_ready() -> bool:
+	for peer: int in peers:
+		if not peers[peer]["ready"]:
+			return false
+	return true
+
+
+## The host pressed Start. Begins the countdown if everyone is ready.
+func start() -> bool:
+	if phase != NetProto.Phase.LOBBY or not everyone_ready():
+		return false
+	phase = NetProto.Phase.COUNTDOWN
+	countdown_left = NetProto.COUNTDOWN_SECONDS * sim.tuning.tick_rate
+	_lobby_changed = true
+	return true
+
+
+## Stops a countdown and goes back to waiting.
+func cancel() -> void:
+	if phase == NetProto.Phase.COUNTDOWN:
+		phase = NetProto.Phase.LOBBY
+		countdown_left = 0
+		_lobby_changed = true
+
+
+## Everyone in the lobby, in the order they will appear on the scoreboard:
+## [{id, name, ready, bot, host}].
+func lobby_players() -> Array[Dictionary]:
+	var ready_by_id := {}
+	for peer: int in peers:
+		ready_by_id[peers[peer]["id"]] = peers[peer]["ready"]
+	var out: Array[Dictionary] = []
+	for id in sim.order:
+		var p: PlayerState = sim.players[id]
+		out.append({"id": id, "name": p.name, "bot": p.is_bot, "host": id == host_id, "color": p.color_index,
+				"ready": p.is_bot or id == host_id or ready_by_id.get(id, false)})
+	return out
+
+
+## One tick of waiting. Call instead of step() while the phase is not PLAYING.
+func lobby_tick() -> void:
+	if phase == NetProto.Phase.PLAYING:
+		return
+	if phase == NetProto.Phase.COUNTDOWN:
+		if not everyone_ready():
+			cancel()  # somebody changed their mind, or somebody new walked in
+		else:
+			countdown_left -= 1
+			if countdown_left % sim.tuning.tick_rate == 0:
+				_lobby_changed = true
+			if countdown_left <= 0:
+				_begin()
+				return
+	# Tell everyone when something changed, and a few times a second regardless
+	# so a client can tell a quiet lobby from a dead connection.
+	_lobby_ticks += 1
+	if _lobby_changed or _lobby_ticks % 20 == 0:
+		_lobby_changed = false
+		_send_lobby()
+
+
+func _begin() -> void:
+	phase = NetProto.Phase.PLAYING
+	_send_lobby()
+	# Everyone starts the round fresh, spread around the map.
+	sim.restart_match()
+	_carry.append_array(sim.events)
+	sim.events.clear()
+
+
+func _send_lobby() -> void:
+	if peers.is_empty():
+		return
+	var b := StreamPeerBuffer.new()
+	b.put_u8(NetProto.Msg.LOBBY)
+	b.put_u8(phase)
+	b.put_u16(maxi(0, countdown_left))
+	var rows := lobby_players()
+	b.put_u8(rows.size())
+	for row in rows:
+		b.put_32(row["id"])
+		b.put_u8((1 if row["ready"] else 0) | (2 if row["bot"] else 0) | (4 if row["host"] else 0))
+		b.put_u8(row["color"])
+		b.put_utf8_string(row["name"])
+	for peer: int in peers:
+		send.call(peer, b.data_array, true)
 
 
 func peer_left(peer: int) -> void:
@@ -50,12 +161,17 @@ func peer_left(peer: int) -> void:
 	var info: Dictionary = peers[peer]
 	peers.erase(peer)
 	sim.remove_player(info["id"])
-	_carry.append({"type": &"left", "id": info["id"], "name": info["name"]})
+	_lobby_changed = true
+	if phase == NetProto.Phase.PLAYING:
+		_carry.append({"type": &"left", "id": info["id"], "name": info["name"]})
 
 
 ## Advances the match one tick. `local_inputs` holds the frames for players
 ## that live on the server itself: the host and the bots.
 func step(local_inputs: Dictionary) -> void:
+	if phase != NetProto.Phase.PLAYING:
+		lobby_tick()  # the match is held until the host starts it
+		return
 	var inputs := local_inputs.duplicate()
 	for peer: int in peers:
 		var info: Dictionary = peers[peer]
@@ -124,8 +240,15 @@ func _hello(peer: int, b: StreamPeerBuffer) -> void:
 	# clears; carry it over so everyone still hears about it.
 	_carry.append_array(sim.events)
 	sim.events.clear()
-	_carry.append({"type": &"joined", "id": id, "name": player_name})
-	peers[peer] = {"id": id, "name": player_name, "frames": {}, "applied": 0, "last": InputFrame.new()}
+	if phase == NetProto.Phase.PLAYING:
+		_carry.append({"type": &"joined", "id": id, "name": player_name})
+	else:
+		_carry.clear()  # nothing has happened yet that anyone needs to hear about
+	# Someone who walks into a lobby has not said they are ready, which also
+	# stops a countdown that was running.
+	peers[peer] = {"id": id, "name": player_name, "ready": phase == NetProto.Phase.PLAYING,
+			"frames": {}, "applied": 0, "last": InputFrame.new()}
+	_lobby_changed = true
 
 	var out := StreamPeerBuffer.new()
 	out.put_u8(NetProto.Msg.WELCOME)

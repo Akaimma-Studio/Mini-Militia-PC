@@ -342,6 +342,11 @@ func _pick_spawn(p: PlayerState) -> Vector2:
 	return world.spawns[options[rng.randi_range(0, options.size() - 1)]]
 
 
+## Starts the round afresh: scores cleared, objects reset, everyone respawned.
+func restart_match() -> void:
+	_restart_match()
+
+
 func _restart_match() -> void:
 	winner_id = 0
 	match_over_left = 0.0

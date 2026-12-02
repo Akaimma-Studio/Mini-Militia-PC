@@ -33,23 +33,9 @@ func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	_settings.load(SETTINGS)
-	theme = _make_theme()
+	theme = make_theme()
 
-	var sky := TextureRect.new()
-	var grad := Gradient.new()
-	grad.set_color(0, SKY_TOP)
-	grad.set_color(1, SKY_LOW)
-	var tex := GradientTexture2D.new()
-	tex.gradient = grad
-	tex.fill_from = Vector2(0, 0)
-	tex.fill_to = Vector2(0, 1)
-	sky.texture = tex
-	sky.stretch_mode = TextureRect.STRETCH_SCALE
-	sky.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	add_child(sky)
-	var hills := _Hills.new()
-	hills.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	add_child(hills)
+	add_child(make_backdrop())
 
 	var centre := CenterContainer.new()
 	centre.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -116,7 +102,7 @@ func _ready() -> void:
 	_bots.value = int(_settings.get_value("host", "bots", 3))
 	bots_row.add_child(_bots)
 	_host.add_child(bots_row)
-	_host.add_child(_help("People on the same Wi-Fi or network can always join with the code you will be shown. For friends somewhere else, use one of these:"))
+	_host.add_child(_help("Next you get a lobby with a join code to send to your friends. People on the same Wi-Fi or network can always join. For friends somewhere else, use one of these (you can also do it from the lobby):"))
 	_upnp = CheckBox.new()
 	_upnp.text = "Ask my router to let them in (UPnP)"
 	_upnp.button_pressed = bool(_settings.get_value("host", "upnp", false))
@@ -126,14 +112,14 @@ func _ready() -> void:
 	_tunnel.placeholder_text = "example.host:12345  (optional)"
 	_tunnel.text = str(_settings.get_value("host", "tunnel", ""))
 	_host.add_child(_tunnel)
-	_host.add_child(_button("Start hosting", _start_hosting))
+	_host.add_child(_button("Open the lobby", _start_hosting))
 	_host.add_child(_button("Back", func() -> void: _show(_main)))
 
 	# --- Joining
 	_join = VBoxContainer.new()
 	_join.add_theme_constant_override("separation", 12)
 	inner.add_child(_join)
-	_join.add_child(_help("Type the code the host reads out from their menu (Esc in the game). A plain address such as example.host:12345 works too."))
+	_join.add_child(_help("Type the code the host sent you from their lobby. A plain address such as example.host:12345 works too."))
 	_code = LineEdit.new()
 	_code.placeholder_text = "ABCD-EFGH"
 	_code.alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -195,7 +181,7 @@ func _start_hosting() -> void:
 	_settings.set_value("host", "bots", int(_bots.value))
 	_settings.set_value("host", "upnp", _upnp.button_pressed)
 	_settings.set_value("host", "tunnel", _tunnel.text.strip_edges())
-	var o := {"host": "true", "bots": str(int(_bots.value))}
+	var o := {"host": "true", "lobby": "true", "bots": str(int(_bots.value))}
 	if _upnp.button_pressed:
 		o["upnp"] = "true"
 	if _tunnel.text.strip_edges() != "":
@@ -254,7 +240,31 @@ func _button(text: String, action: Callable) -> Button:
 	return b
 
 
-func _box(bg: Color, border: Color, width: int = 3, radius: int = 12) -> StyleBoxFlat:
+## The sky and hills behind the menu and the lobby.
+static func make_backdrop() -> Control:
+	var root := Control.new()
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sky := TextureRect.new()
+	var grad := Gradient.new()
+	grad.set_color(0, SKY_TOP)
+	grad.set_color(1, SKY_LOW)
+	var tex := GradientTexture2D.new()
+	tex.gradient = grad
+	tex.fill_from = Vector2(0, 0)
+	tex.fill_to = Vector2(0, 1)
+	sky.texture = tex
+	sky.stretch_mode = TextureRect.STRETCH_SCALE
+	sky.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	sky.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(sky)
+	var hills := _Hills.new()
+	hills.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.add_child(hills)
+	return root
+
+
+static func box(bg: Color, border: Color, width: int = 3, radius: int = 12) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = bg
 	sb.border_color = border
@@ -264,18 +274,18 @@ func _box(bg: Color, border: Color, width: int = 3, radius: int = 12) -> StyleBo
 	return sb
 
 
-func _make_theme() -> Theme:
+static func make_theme() -> Theme:
 	var t := Theme.new()
 	t.default_font_size = 28
-	t.set_stylebox("panel", "PanelContainer", _box(Color(0.08, 0.09, 0.16, 0.88), Hud.INK, 4, 18))
-	t.set_stylebox("normal", "Button", _box(Color(0.16, 0.18, 0.3), Hud.INK))
-	t.set_stylebox("hover", "Button", _box(Color(0.24, 0.27, 0.44), Hud.GOLD))
-	t.set_stylebox("pressed", "Button", _box(Color(0.1, 0.11, 0.2), Hud.GOLD))
-	t.set_stylebox("focus", "Button", _box(Color(0, 0, 0, 0), Hud.GOLD))
+	t.set_stylebox("panel", "PanelContainer", box(Color(0.08, 0.09, 0.16, 0.88), Hud.INK, 4, 18))
+	t.set_stylebox("normal", "Button", box(Color(0.16, 0.18, 0.3), Hud.INK))
+	t.set_stylebox("hover", "Button", box(Color(0.24, 0.27, 0.44), Hud.GOLD))
+	t.set_stylebox("pressed", "Button", box(Color(0.1, 0.11, 0.2), Hud.GOLD))
+	t.set_stylebox("focus", "Button", box(Color(0, 0, 0, 0), Hud.GOLD))
 	t.set_color("font_color", "Button", Hud.TEXT)
 	t.set_color("font_hover_color", "Button", Hud.GOLD)
-	t.set_stylebox("normal", "LineEdit", _box(Color(0.04, 0.05, 0.1), Hud.INK))
-	t.set_stylebox("focus", "LineEdit", _box(Color(0.04, 0.05, 0.1), Hud.GOLD))
+	t.set_stylebox("normal", "LineEdit", box(Color(0.04, 0.05, 0.1), Hud.INK))
+	t.set_stylebox("focus", "LineEdit", box(Color(0.04, 0.05, 0.1), Hud.GOLD))
 	t.set_color("font_color", "LineEdit", Hud.TEXT)
 	t.set_color("font_placeholder_color", "LineEdit", Color(Hud.DIM, 0.55))
 	for state: String in ["normal", "hover", "pressed", "focus", "hover_pressed"]:

@@ -36,6 +36,10 @@ var silent_ticks: int = 0
 var snapshots_seen: int = 0
 ## Largest correction of the local player seen so far, in pixels.
 var worst_self_correction: float = 0.0
+## What the server last said about its lobby, or empty if it has none (the
+## game was already being played when we joined):
+## {phase, countdown (ticks), players: [{id, name, ready, bot, host, color}]}.
+var lobby: Dictionary = {}
 
 var _tuning: Tuning
 var _weapons: WeaponDB
@@ -82,6 +86,8 @@ func packet(bytes: PackedByteArray) -> void:
 			state = State.REFUSED
 		NetProto.Msg.SNAPSHOT:
 			_snapshot(b)
+		NetProto.Msg.LOBBY:
+			_lobby(b)
 		NetProto.Msg.EVENTS:
 			if sim != null:
 				_server_events.append_array(NetProto.unpack_events(NetProto.get_packed(b)))
@@ -100,13 +106,34 @@ func ticks_to_run() -> int:
 	return 1
 
 
+## Tells the server whether the local player is ready for the game to start.
+func set_ready(ready: bool) -> void:
+	var b := StreamPeerBuffer.new()
+	b.put_u8(NetProto.Msg.READY)
+	b.put_u8(1 if ready else 0)
+	send.call(b.data_array, true)
+
+
+## Whether the server has us down as ready.
+func is_ready() -> bool:
+	for row: Dictionary in lobby.get("players", []):
+		if row["id"] == my_id:
+			return row["ready"]
+	return false
+
+
 ## One tick of play with this input from the local player.
 func tick(raw: InputFrame) -> void:
 	silent_ticks += 1
+	if not lobby.is_empty() and lobby["phase"] == NetProto.Phase.COUNTDOWN and lobby["countdown"] > 0:
+		lobby["countdown"] -= 1  # keeps the number moving between the server's updates
 	if state == State.LOADING and _snap_tick >= 0:
 		_rewind()
 		if sim.players.has(my_id):
 			state = State.PLAYING
+		# Nothing is shown this tick: whoever owns the screen builds it first,
+		# so the opening events (the round starting) are not lost.
+		return
 	if state != State.PLAYING:
 		return
 	if _snap_tick > _applied_tick:
@@ -160,6 +187,18 @@ func _welcome(b: StreamPeerBuffer) -> void:
 		return
 	sim = GameSim.new(_tuning, _weapons, world, 1)
 	state = State.LOADING
+
+
+func _lobby(b: StreamPeerBuffer) -> void:
+	if state != State.LOADING:
+		return
+	var info := {"phase": b.get_u8(), "countdown": b.get_u16(), "players": []}
+	for i in b.get_u8():
+		var id := b.get_32()
+		var flags := b.get_u8()
+		info["players"].append({"id": id, "ready": flags & 1 != 0, "bot": flags & 2 != 0, "host": flags & 4 != 0,
+				"color": b.get_u8(), "name": b.get_utf8_string()})
+	lobby = info
 
 
 func _fail(why: String) -> void:

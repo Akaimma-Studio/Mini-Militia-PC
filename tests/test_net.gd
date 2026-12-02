@@ -201,8 +201,9 @@ class Rig:
 			for id: int in brains:
 				local[id] = InputFrame.new() if idle_all else brains[id].think(server.sim, server.sim.players[id])
 			server.step(local)
-			history[server.sim.tick] = SimCodec.encode(server.sim)
-			history.erase(server.sim.tick - 400)
+			if server.phase == NetProto.Phase.PLAYING:
+				history[server.sim.tick] = SimCodec.encode(server.sim)
+				history.erase(server.sim.tick - 400)
 			for e in server.sim.events:
 				if e["type"] == &"shot":
 					shots_on_server[e["id"]] = int(shots_on_server.get(e["id"], 0)) + 1
@@ -371,6 +372,103 @@ func test_joining_late_leaving_and_a_full_game() -> void:
 			turned_away += 1
 	check(playing == 2, "two fit (%d playing)" % playing)
 	check(turned_away == 1, "the other is told the game is full (%d refused)" % turned_away)
+
+
+# --- The lobby ----------------------------------------------------------------
+
+func _ready_count(c: NetClient) -> int:
+	var n := 0
+	for row: Dictionary in c.lobby.get("players", []):
+		if row["ready"] and not row["bot"] and not row["host"]:
+			n += 1
+	return n
+
+
+func test_lobby_holds_the_match_until_everyone_is_ready_and_the_host_starts() -> void:
+	var rig := Rig.new(real_tuning(), real_weapons(), 2)
+	rig.server.sim.add_player(3, "Host")
+	rig.server.host_id = 3
+	rig.server.open_lobby()
+	var a := rig.join("Ada")
+	var b := rig.join("Bo")
+	rig.run(60)
+	check(rig.server.phase == NetProto.Phase.LOBBY, "the server is waiting in the lobby")
+	check(rig.server.sim.tick == 0, "and the match has not moved (tick %d)" % rig.server.sim.tick)
+	check(a.state == NetClient.State.LOADING and not a.lobby.is_empty(), "a client is in, and has been told about the lobby")
+	check(a.lobby["players"].size() == 5, "it sees two bots, the host and two people (%d)" % a.lobby.get("players", []).size())
+	var names := {}
+	for row: Dictionary in a.lobby["players"]:
+		names[row["name"]] = row
+	check(names.has("Ada") and names.has("Bo") and names.has("Host"), "by name")
+	check(names["Host"]["host"] and names["Host"]["ready"] and names["bot1"]["bot"], "it knows who is the host and who is a bot")
+	check(not names["Ada"]["ready"], "nobody who joined is ready yet")
+
+	check(not rig.server.start(), "the host cannot start while people are not ready")
+	a.set_ready(true)
+	rig.run(20)
+	check(not rig.server.start(), "nor with only one of two ready")
+	check(_ready_count(b) == 1 and a.is_ready(), "the other client sees who is ready")
+	b.set_ready(true)
+	rig.run(20)
+	check(rig.server.everyone_ready() and rig.server.start(), "with both ready the host can start")
+	check(rig.server.phase == NetProto.Phase.COUNTDOWN, "which begins a countdown")
+	rig.run(20)
+	check(a.lobby["phase"] == NetProto.Phase.COUNTDOWN, "the clients see the countdown")
+	var seconds_left: float = a.lobby["countdown"] / 60.0
+	check(seconds_left > 4.0 and seconds_left <= 5.0, "starting from five seconds (%.2f left a moment later)" % seconds_left)
+	check(rig.server.sim.tick == 0, "the match is still held")
+	rig.run(4 * 60 + 20)
+	check(rig.server.phase == NetProto.Phase.COUNTDOWN, "it is still counting just before five seconds are up")
+	rig.run(60)
+	check(rig.server.phase == NetProto.Phase.PLAYING, "after five seconds the game is on")
+	check(rig.server.sim.tick > 0 and rig.server.sim.tick < 60, "and only now does the match run (tick %d)" % rig.server.sim.tick)
+	check(a.state == NetClient.State.PLAYING and b.state == NetClient.State.PLAYING, "both clients are playing")
+	check(a.sim.order == rig.server.sim.order, "with the same roster")
+	var p: PlayerState = rig.server.sim.players[a.my_id]
+	check(p.alive and p.kills == 0 and p.deaths == 0, "everyone starts fresh")
+
+
+func test_changing_your_mind_or_a_newcomer_stops_the_countdown() -> void:
+	var rig := Rig.new(real_tuning(), real_weapons(), 1)
+	rig.server.open_lobby()
+	var a := rig.join("Ada")
+	rig.run(30)
+	a.set_ready(true)
+	rig.run(20)
+	check(rig.server.start(), "started")
+	rig.run(60)
+	a.set_ready(false)
+	rig.run(20)
+	check(rig.server.phase == NetProto.Phase.LOBBY, "un-readying sends everyone back to the lobby")
+	check(a.lobby["phase"] == NetProto.Phase.LOBBY, "and the client is told")
+	a.set_ready(true)
+	rig.run(20)
+	check(rig.server.start(), "started again")
+	rig.run(60)
+	var b := rig.join("Bo")
+	rig.run(30)
+	check(rig.server.phase == NetProto.Phase.LOBBY, "someone walking in stops the countdown too")
+	check(not rig.server.start(), "and the host cannot start until they are ready")
+	rig.server.start()
+	rig.leave(1)
+	rig.run(20)
+	check(a.lobby["players"].size() == 2, "when they leave, the list shrinks (%d)" % a.lobby["players"].size())
+	check(rig.server.start(), "and the host can start again")
+	rig.server.cancel()
+	check(rig.server.phase == NetProto.Phase.LOBBY, "the host can call the countdown off")
+	check(b.state != NetClient.State.PLAYING, "nobody was let into a match that never began")
+
+
+func test_a_host_alone_can_start_and_a_latecomer_walks_straight_in() -> void:
+	var rig := Rig.new(real_tuning(), real_weapons(), 3)
+	rig.server.open_lobby()
+	check(rig.server.start(), "with nobody else there, the host may start")
+	rig.run(5 * 60 + 5)
+	check(rig.server.phase == NetProto.Phase.PLAYING, "and the game begins")
+	var late := rig.join("Late")
+	rig.run(60)
+	check(late.state == NetClient.State.PLAYING, "someone who joins after the start is playing within a second")
+	check(late.lobby.is_empty() or late.lobby["phase"] == NetProto.Phase.PLAYING, "without being shown a lobby")
 
 
 # --- Join codes ---------------------------------------------------------------

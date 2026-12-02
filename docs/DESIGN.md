@@ -100,6 +100,17 @@ later milestones want pre-rendered props or normal maps for lighting, Blender ca
   latency numbers say it is needed.
 - **Pause.** In a network game the pause key opens an overlay and the match carries on; the host losing
   window focus no longer stops everyone.
+- **Lobby (added at the user's request after the first release).** Hosting from the menu opens a lobby
+  rather than a running round. The server has three phases: lobby, countdown, playing. While it is not
+  playing it does not step the simulation or send snapshots; it sends a small reliable LOBBY message
+  (phase, countdown, who is here and who is ready) whenever something changes and a few times a second
+  regardless, so a client can tell a quiet lobby from a dead link. Clients send READY. Start is refused
+  unless every person who joined is ready (the host and bots always are); it begins a five second
+  countdown, which is called off if anyone un-readies or a newcomer walks in. When it ends the match is
+  restarted so everyone spawns fresh, and the first snapshot moves each client from the lobby screen into
+  the game. Joining after the start still goes straight in. `src/ui/lobby.gd` only draws what it is told
+  and reports clicks; the rules live in `NetServer`, where the tests can reach them. The protocol number
+  went from 1 to 2, so a copy without the lobby is turned away rather than left hanging.
 
 **Join codes and tunnelling** (`src/net/join_code.gd`, `src/net/upnp_port.gd`). There is no meeting-point
 server, so a code is the host's IPv4 address (and port, if not the usual 27815) in a 32-letter alphabet
@@ -131,7 +142,7 @@ tunnelled players as local addresses, which is fine here since nothing depends o
 | --- | --- | --- |
 | 1 | Movement, jetpack, aiming, rifle, one map, health, death, respawn, bots, HUD | Done. Tests pass; feel still needs a person to confirm |
 | 2 | Pistol, SMG, shotgun, sniper, rocket launcher, grenades, melee; switching; reserve ammo; explosions with knockback; pickups; armor; head zone, range falloff, crouch; rounds; sound (brought forward) | Done. Per-weapon tests pass; pickups respawn; blast damage falls off with distance. Needs a playtest for balance, feel and how it sounds |
-| 3 | Wire, server, join mid-match, prediction, reconciliation, disconnects | Met on one PC: a host and two clients over loopback agree on the score; over a simulated 50 to 85 ms and 8% loss own-position error averages 0.2 px and no kill is lost or doubled. Still owed: a match between two PCs |
+| 3 | Wire, server, lobby with ready and countdown, join mid-match, prediction, reconciliation, disconnects | Met on one PC: a host and two clients over loopback agree on the score; over a simulated 50 to 85 ms and 8% loss own-position error averages 0.2 px and no kill is lost or doubled. Still owed: a match between two PCs |
 | 4 | Join codes, tunnel address, UPnP, ping display, timeouts | Built. Gate not met: a match between two networks through UPnP or a UDP tunnel has not been played |
 | 5 | Three maps, FFA and team deathmatch, menus, settings, key remapping, audio, .exe export | Full checklist from the brief |
 

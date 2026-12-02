@@ -23,9 +23,11 @@ PLAYING TOGETHER
 
 Everyone needs this same copy of the game.
 
-The host picks "Host a game", then "Start hosting". A join code appears at the start of
-the round and again whenever the host presses Esc (C copies it). Everyone else picks
-"Join a game" and types it in. Codes never contain 0, 1, I or O.
+The host picks "Host a game", then "Open the lobby". The lobby shows join codes, each
+with a Copy button: send one to your friends. Everyone else picks "Join a game", types
+the code in, and presses "I am ready". When everyone is ready the host presses
+"Start game"; it counts down from 5 and the round begins. Codes never contain 0, 1, I or O.
+Someone who joins after the round has started goes straight in.
 
 The first time you host, Windows asks whether to let the game through the firewall.
 Allow it, or nobody can reach you.
@@ -33,10 +35,10 @@ Allow it, or nobody can reach you.
   Friends on the same Wi-Fi or network: the "Same network" code just works.
 
   Friends somewhere else, either:
-    - tick "Ask my router to let them in (UPnP)" before hosting and give them the
-      "Internet" code, or
+    - press "Ask my router (UPnP)" in the lobby and give them the "Internet" code
+      that appears, or
     - run a tunnel program (for example playit.gg: make a UDP tunnel to 127.0.0.1,
-      port 27815) and paste the public address it shows you into the host screen;
+      port 27815) and paste the public address it shows you into the lobby;
       give them the "Tunnel" code, or that address itself.
 
 A code is the host's network address written in short form. Share it only with people
