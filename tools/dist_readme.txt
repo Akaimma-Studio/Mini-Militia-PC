@@ -38,11 +38,19 @@ through a free public message service (ntfy.sh), and then connect straight to ea
 other. The addresses are scrambled with the game code on the way. Give a code only to
 people you would let connect to your PC.
 
-If a friend cannot get in: a few internet connections (some phone hotspots and some
-providers) do not allow direct links. The lobby tells the host when theirs is one of
-them and then offers two manual ways in: asking the router (UPnP), or pasting the
-address of a tunnel program such as playit.gg (a UDP tunnel to 127.0.0.1, port 27815).
-Letting the person with the ordinary home connection host usually solves it.
+While joining, the game briefly runs Windows PowerShell to send a few special network
+packets that open your own router toward the host. Some antivirus programs ask about
+a game starting PowerShell; allow it, or joining across networks may not work.
+
+Joining makes up to 11 tries and can take half a minute. If a friend still cannot get
+in, swap who hosts and try once more. If that fails too, both players can find a file
+called godot.log (press Windows+R and open  %APPDATA%\Godotpp_userdata\Jetbrawl\logs )
+which lists what each try did.
+
+A few internet connections (some phone hotspots and some providers) do not allow
+direct links at all. The lobby tells the host when theirs is one of them and then
+offers two manual ways in: asking the router (UPnP), or pasting the address of a
+tunnel program such as playit.gg (a UDP tunnel to 127.0.0.1, port 27815).
 
 With no internet, the lobby shows a "Same network" code that works on your own Wi-Fi.
 
