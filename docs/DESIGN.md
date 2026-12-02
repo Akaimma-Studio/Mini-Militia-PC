@@ -56,33 +56,61 @@ later milestones want pre-rendered props or normal maps for lighting, Blender ca
 - **Events** are the only channel from rules to presentation. In Milestone 3 the same events travel from
   server to clients.
 
-## 3. Networking plan (Milestones 3 and 4)
+## 3. Networking (Milestones 3 and 4, as built)
 
-**Model:** authoritative server, client-side prediction, server reconciliation, interpolated remote players.
+**Model:** authoritative server, clients that predict the whole match and correct themselves from snapshots.
 
-- **Server.** The host runs `GameSim` either in-process (listen server) or headless
-  (`--headless -- --server`). Only the server applies damage, kills, pickups and spawns.
-- **Transport.** ENet over UDP, behind a small `Transport` interface (host on a port, connect to
-  address:port, send reliable or unreliable, poll). Nothing above it knows about ENet, so another transport
-  can be swapped in. Messages are hand-serialized byte buffers rather than Godot's high-level scene
-  replication, because prediction needs explicit control over ticks and sequence numbers.
-- **Client to server:** input frames at 60 Hz, each tagged with a sequence number, each packet repeating the
-  last few frames so a lost packet costs nothing. Unreliable channel.
-- **Server to client:** snapshots at 20 to 30 Hz (positions, velocities, aim, fuel, health, weapon state),
-  quantized, each carrying the last input sequence the server processed for that client. Unreliable channel.
-  Game events (deaths, score, chat, match state) on a reliable channel.
-- **Prediction.** The client runs `PlayerController.step` for its own player immediately. On each snapshot
-  it rewinds to the server state, replays inputs the server has not seen yet, and blends away any small
-  difference. The step is already a pure function of state and input, and a test asserts that identical
-  inputs give identical results.
-- **Remote players** are drawn roughly 100 ms in the past, interpolating between snapshots.
-- **Shooting.** The client shows its own muzzle flash and tracer at once; the server decides what was hit.
-  Whether to add lag compensation (rewinding targets to what the shooter saw) is decided in Milestone 3 once
-  real latency numbers are in hand.
+- **Server** (`src/net/net_server.gd`). The host is a listen server: it plays directly on the true `GameSim`
+  and a `NetServer` beside it lets others in. Only the server applies damage, kills, pickups and spawns.
+  The class knows nothing about sockets: it is handed a `send` callable, so the tests drive it with a fake
+  network.
+- **Wire** (`src/net/enet_link.gd`). ENet over UDP used directly (`ENetConnection`), not Godot's scene
+  replication, because prediction needs explicit control over ticks and sequence numbers. Channel 0 is
+  unreliable (inputs, snapshots), channel 1 reliable (hello, welcome, events).
+- **Client to server:** one input frame per tick (7 bytes), each packet repeating the last eight, so a lost
+  packet costs nothing. The server applies them strictly in order, one per tick; if none has arrived it
+  repeats the last one, and if more than ten are waiting it skips ahead so delay stays bounded. Each
+  snapshot tells the client how many of its inputs were waiting, and the client runs a tick more or a tick
+  fewer now and then to keep that number small.
+- **Server to client:** 20 snapshots a second. A snapshot is the *entire* simulation state
+  (`src/sim/sim_codec.gd`), not a selection of fields, compressed with zstd: about 1.1 KB with eight
+  players fighting. It also carries the input every player was holding and the number of the last input
+  of this client that the server applied. Events go separately on the reliable channel every tick they
+  occur, so a kill is never lost and never doubled. Measured: 21 KB/s of snapshots and 6 KB/s of events per
+  client in a full fight.
+- **Prediction** (`src/net/net_client.gd`). The client owns a complete `GameSim`. On a snapshot it
+  overwrites that simulation, then replays the inputs the server has not applied yet, which puts it back
+  in its own present. Other players are carried forward on the input they were last seen holding. This
+  was chosen over "predict only my own body, interpolate the rest in the past" because the simulation is
+  already a pure function of state and inputs: predicting everything reuses it unchanged, and moving
+  platforms, crates, pads and projectiles need no special cases. The price is that a remote player who
+  changes direction is drawn slightly wrong until the next snapshot; figures ease to their corrected place
+  instead of jumping (`PlayerView.net_offset`).
+- **Exactness.** The codec writes players and projectiles by walking their script variables, floats as
+  doubles, so nothing is rounded and a field added later cannot be forgotten. Inputs are quantized before
+  the client uses them, so both ends compute from the same numbers. The test that guards this: with
+  everyone's hands off the keys, the state a client predicts for tick T is byte-for-byte what the server
+  has at T.
+- **Which events are shown from where.** A replay would repeat events, and a prediction can be wrong, so:
+  the local player's own cosmetic actions (shot, jump, jet, reload, switch, pad, ring and so on) are shown
+  from prediction, once, when the key goes down; everything else (damage, deaths, explosions, pickups,
+  objects, other players' actions, round state) is shown when the server reports it.
+- **No lag compensation yet.** The client aims at where it predicts others to be at the tick its input will
+  be applied, so with steady targets what you see is what the server checks. It is left out until real
+  latency numbers say it is needed.
+- **Pause.** In a network game the pause key opens an overlay and the match carries on; the host losing
+  window focus no longer stops everyone.
 
-**Tunnelling.** The game never talks to a tunnel provider. A host listens on a configurable UDP port; a client
-needs only an address and port. A join code is that address and port in a compact encoding. Anything that
-forwards UDP to the host works: playit.gg, router port forwarding, a VPN mesh, or a plain LAN address.
+**Join codes and tunnelling** (`src/net/join_code.gd`, `src/net/upnp_port.gd`). There is no meeting-point
+server, so a code is the host's IPv4 address (and port, if not the usual 27815) in a 32-letter alphabet
+without 0, 1, I and O, with a CRC-8 check: 8 or 12 characters. The join box also takes a plain
+`host:port`. The game never talks to a tunnel provider: a tunnel's public address is pasted into the host
+screen and turned into a code. UPnP is off unless the host ticks it, runs on a thread, removes its mapping
+on exit, and says so when the router is itself behind another network (where a tunnel is the only way).
+playit.gg's site (read December 2026) lists plain UDP tunnels on its free plan and says the game sees
+tunnelled players as local addresses, which is fine here since nothing depends on a player's address.
+
+**Not verified:** two machines, the Windows firewall prompt, UPnP against a real router, a real tunnel.
 
 ## 4. Risks
 
@@ -90,7 +118,7 @@ forwards UDP to the host works: playit.gg, router port forwarding, a VPN mesh, o
 | --- | --- | --- |
 | Prediction disagrees with the server | Rubber-banding ruins movement feel | Pure step function, determinism test, smoothing of small corrections; build a latency and packet-loss simulator into the transport before tuning |
 | Tunnel behaviour | Free tunnels may not carry UDP, may cap rate or MTU, and relay latency adds 30 to 100 ms | Keep packets under 1200 bytes, make interpolation delay adjustable, show ping and loss in the HUD, **verify playit.gg's current UDP offering before promising it** |
-| Hit registration at high ping | Shots that looked good miss | Server-side lag compensation, bounded so high-ping players cannot shoot far into the past |
+| Hit registration at high ping | Shots that looked good miss | Not built. Clients aim at predicted positions, which is right for steady targets; add bounded server-side rewinding if playtests at 100 ms and more show misses |
 | Windows firewall | First launch as host triggers a firewall prompt; declining blocks joins | Explain in the host screen and README; connection test button |
 | Feel cannot be judged by the agent | Tests prove behaviour, not fun | All tuning in JSON; needs play sessions from a person after each milestone |
 | Draw-call cost | Found in M1: every circle and line was its own draw call, 10 ms per frame | Fixed in M1: scenery is baked into meshes and moving things batch through one texture. Measured on Burrow Hill with 8 players at 1440p: about 0.6 ms of render CPU and 0.5 ms of GPU per frame, 0.6 ms per game tick |
@@ -103,8 +131,8 @@ forwards UDP to the host works: playit.gg, router port forwarding, a VPN mesh, o
 | --- | --- | --- |
 | 1 | Movement, jetpack, aiming, rifle, one map, health, death, respawn, bots, HUD | Done. Tests pass; feel still needs a person to confirm |
 | 2 | Pistol, SMG, shotgun, sniper, rocket launcher, grenades, melee; switching; reserve ammo; explosions with knockback; pickups; armor; head zone, range falloff, crouch; rounds; sound (brought forward) | Done. Per-weapon tests pass; pickups respawn; blast damage falls off with distance. Needs a playtest for balance, feel and how it sounds |
-| 3 | Transport, server, lobby, join by address, prediction, reconciliation, interpolation, disconnects | Two instances on one PC through simulated 100 ms and 5% loss stay in sync; no damage is decided on a client |
-| 4 | Join codes, tunnel workflow, ping and loss display, timeouts, reconnect | A match between two networks through a UDP tunnel |
+| 3 | Wire, server, join mid-match, prediction, reconciliation, disconnects | Met on one PC: a host and two clients over loopback agree on the score; over a simulated 50 to 85 ms and 8% loss own-position error averages 0.2 px and no kill is lost or doubled. Still owed: a match between two PCs |
+| 4 | Join codes, tunnel address, UPnP, ping display, timeouts | Built. Gate not met: a match between two networks through UPnP or a UDP tunnel has not been played |
 | 5 | Three maps, FFA and team deathmatch, menus, settings, key remapping, audio, .exe export | Full checklist from the brief |
 
 ## 6. Decisions log

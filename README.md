@@ -5,9 +5,11 @@ flight, small vertical arenas, weapons to fight over. Original code, art, sound 
 
 ![The second hill and its keep on Burrow Hill](docs/screenshot.png)
 
-**Status: Milestone 2 of 5.** You play rounds against practice bots on three maps with six guns, grenades, melee,
-pickups, headshots and sound. Online multiplayer, menus and more maps are not built yet; see
-[the roadmap](#roadmap) and [docs/DESIGN.md](docs/DESIGN.md).
+**Status: Milestones 3 and 4 of 5 are built and waiting for a real playtest.** You play rounds against
+practice bots, or host a game that other people join with a short code: on the same network, or across the
+internet through your router or a tunnel. Six guns, grenades, melee, pickups, headshots, sound, three maps.
+Network play has been tested on one PC and over a simulated bad connection, not yet between two houses; see
+[Hosting and multiplayer](#hosting-and-multiplayer), [the roadmap](#roadmap) and [docs/DESIGN.md](docs/DESIGN.md).
 
 This is an original game in the jetpack-arena genre. It borrows rules that the genre shares (headshots, damage
 that drops with range, crouching for cover, boost pickups) and does not use any other game's characters, maps,
@@ -29,9 +31,13 @@ Double-click `play.bat`, or from this folder:
 .\play.bat
 ```
 
-The game opens fullscreen on the Burrow Hill map in a round against five bots; first to 15 kills wins, then a
-new round starts.
-Options go after the script name:
+The game opens fullscreen on a menu: **Play against bots**, **Host a game** or **Join a game**. A round is
+first to 15 kills, then a new one starts. Esc during a game opens its menu (controls, join codes, M for the
+main menu, Q to quit).
+
+![The front menu](docs/menu.png)
+
+Any of these options after the script name skips the menu and starts a round directly:
 
 ```powershell
 .\play.bat --bots=5 --skill=0.7 --kills=20
@@ -43,7 +49,9 @@ Options go after the script name:
 | `--skill=X` | Bot skill from 0 (easy) to 1 (hard) | 0.45 |
 | `--kills=N` | Kills to win a round; 0 plays forever | 15 |
 | `--map=ID` | `burrow` (the hill fortress), `ridgeback` or `pinecrest` | burrow |
-| `--name=TEXT` | Your name on the scoreboard | You |
+| `--name=TEXT` | Your name on the scoreboard | what you typed in the menu |
+| `--host` | Host a game others can join (see below) | |
+| `--join=CODE` | Join a game by code or address | |
 | `--volume=X` | Master volume from 0 to 1 | 0.5 |
 | `--zoom=X` | Camera zoom; smaller shows more of the map | 0.85 |
 | `--seed=N` | Fixed random seed, for repeatable matches | time based |
@@ -164,13 +172,15 @@ tweaks. Each one is a short recipe that is easy to change, and loudness per soun
 
 Runs without opening a window and exits non-zero on failure. Two parts:
 
-- **Simulation tests** (`tests/`, 112 checks): movement, jumping, jetpack and fuel; walking up and down
+- **Simulation tests** (`tests/`, 125 checks): movement, jumping, jetpack and fuel; walking up and down
   slopes, kerbs, steep faces and thin rock; caves; launch pads, rings, teleporters, hazards, barrels, crates
   and moving platforms; fire rate, magazines and
   reloads; head and body hits, range falloff, crouching; every weapon class, switching, reserve ammo;
   rockets, grenades, blast falloff and walls; melee; armor and each pickup; round end and restart; the data
-  files; the synthesized sounds; a check that every drawn rock edge matches its collision; and bot matches on
-  every map in which nobody may end up inside the terrain.
+  files; the synthesized sounds; a check that every drawn rock edge matches its collision; bot matches on
+  every map in which nobody may end up inside the terrain; and network play: saving and restoring a match
+  exactly, join codes, and a server with clients over a pretend connection that delays, reorders and drops
+  packets.
 - **Input self-test** (`--selftest`, 24 checks): feeds synthetic key, mouse-button and mouse-wheel events
   through the engine's normal input path and checks that the player really moves, crouches, flies, shoots,
   reloads, switches weapon, throws, swings and pauses.
@@ -199,9 +209,49 @@ the top of [src/sim/map_loader.gd](src/sim/map_loader.gd). Burrow Hill is genera
 
 ## Hosting and multiplayer
 
-Not available yet. Networking arrives in Milestone 3 (LAN, server-authoritative) and Milestone 4 (internet
-play through a UDP tunnel such as playit.gg, join codes, connection diagnostics). This section will hold the
-hosting and joining steps when they exist. The intended design is in [docs/DESIGN.md](docs/DESIGN.md).
+Up to eight players, counting bots. One person hosts; their PC runs the match and decides everything
+(movement, hits, kills). Everyone else joins it, at any point in a round.
+
+**To host:** menu, *Host a game*, *Start hosting*. Your join code is shown when the round starts and again
+whenever you press Esc (C copies it). The first time, Windows asks whether to let Godot through the
+firewall: allow it on private networks, or nobody can reach you. When a person joins a full game, a bot
+steps aside for them.
+
+**To join:** menu, *Join a game*, type the code. Codes are 8 or 12 letters and digits and never contain
+0, 1, I or O; a mistyped one is caught before anything is sent.
+
+Which code works depends on where your friends are:
+
+| They are | What to do | Code shown as |
+| --- | --- | --- |
+| On the same Wi-Fi or network | Nothing extra | Same network code |
+| Somewhere else, and your router allows it | Tick *Ask my router to let them in (UPnP)* before hosting. The game asks the router to open UDP port 27815 and takes that back when you stop | Internet code |
+| Somewhere else, and that fails | Run a tunnel program and paste its public address into the host screen | Tunnel code |
+
+**Tunnels.** The game does not talk to any tunnel service itself; it only needs UDP port 27815 on the
+host's PC to be reachable. With [playit.gg](https://playit.gg) (its site lists plain UDP tunnels on the free
+plan): install their program, create a **UDP** tunnel with local address `127.0.0.1` and local port
+`27815`, and paste the public address and port it shows you (something like `name.example:12345`) into
+*tunnel address* on the host screen. Friends can type the resulting code, or that address itself, into the
+join box. Router port forwarding of UDP 27815, or a VPN that puts you on one network, work the same way.
+
+**A code is your address.** There is no central server handing out codes, so a code is simply the host's
+address and port written compactly, with a check digit. Share it only with people you would give your IP
+address to.
+
+**Trying it on one PC:** start the game twice. Host in one window, and in the other join `localhost`.
+
+**What has been checked, and what has not.** Checked: a host and two clients on one PC over real sockets
+agree on the scoreboard tick for tick; over a simulated link with 50 to 85 ms delay each way and 8% loss a
+client's own position is off by 0.2 pixels on average, every kill arrives exactly once, and late joining,
+leaving and a full game behave. A full fight with eight players costs each client about 27 KB a second.
+**Not** checked: two different PCs, the firewall prompt, UPnP on a real router, and a real tunnel. Those need
+a second machine and your say-so for the router; expect to find something.
+
+**How it feels with lag.** Your own movement and shots respond at once (the client plays ahead and the
+server corrects it). Other players are shown where they will be if they keep doing what they were doing, so
+at high ping a sudden turn shows up as a small slide. What you hit is decided on the host, as you saw it
+plus that guesswork; there is no extra rewinding for high-ping players yet.
 
 ## Building a standalone .exe
 
@@ -215,7 +265,8 @@ data/        tuning, weapons and maps (JSON)
 src/sim/     the game rules: movement, weapons, projectiles, damage, pickups, rounds, bots. No rendering, no input.
 src/input/   key bindings and the keyboard/mouse adapter
 src/view/    everything drawn in the world: characters, map, backdrop, pickups, camera, particles
-src/ui/      the HUD
+src/ui/      the HUD and the front menu
+src/net/     network play: protocol, server, predicting client, the ENet wire, join codes, router port opening
 src/audio/   synthesized sounds and the event-to-sound mapping
 src/game/    one running session: steps the simulation and connects it to input, view, HUD and audio
 src/dev/     the input self-test
@@ -238,14 +289,18 @@ Used by the tests and for taking screenshots. They never grab the mouse and are 
 | `--no-grab` | Leave the mouse cursor free |
 | `--spawn=N` | Start at spawn point N instead of the usual choice |
 | `--tour` | Visit every kind of interactive object in turn, report what happened, and exit |
-
-Two more tools for anyone changing a map or the bots, run from Git Bash:
-`tools/godot.sh --headless -s res://tools/bot_report.gd -- --map=burrow` plays bot-only matches and reports
-kills, weapons used and time spent on each level; `tools/bot_trace.gd` prints what each bot is doing.
 | `--sound` | Keep sound on during an automated run |
 | `--shots=DIR --shot-every=N` | Save a PNG every N ticks into DIR |
 | `--quit-after=N` | Exit after N ticks (60 per second) |
 | `--perf` | Print frame-time numbers on exit (use with `--quit-after`) |
+| `--bind=127.0.0.1` | With `--host`: accept connections from this PC only (no firewall prompt) |
+| `--netlog` | Print the scoreboard every ten seconds, to compare a host with its clients |
+| `--pause-at=N` | Open the in-game menu at tick N, to capture it |
+| `--menu=host`, `--menu-shot=FILE`, `--menu-auto=STEP` | Open the front menu on a panel, save a picture of it, or work it unattended |
+
+Two more tools for anyone changing a map or the bots, run from Git Bash:
+`tools/godot.sh --headless -s res://tools/bot_report.gd -- --map=burrow` plays bot-only matches and reports
+kills, weapons used and time spent on each level; `tools/bot_trace.gd` prints what each bot is doing.
 
 Example, from Git Bash: `tools/godot.sh -w --resolution 1280x720 -- --autopilot --bots=7 --perf --quit-after=600`
 
@@ -255,6 +310,6 @@ Example, from Git Bash: `tools/godot.sh -w --resolution 1280x720 -- --autopilot 
 | --- | --- | --- |
 | 1. Playable prototype | Movement, jump, jetpack, mouse aim, one weapon, one map, health and death | Done |
 | 2. Complete combat | Weapons, switching, ammo, grenades, explosions, melee, pickups, armor, rounds; sound brought forward | Done, awaiting a playtest |
-| 3. Multiplayer | Hosting, lobby, joining, prediction and reconciliation, server-authoritative combat | Next |
-| 4. Internet play | UDP tunnel support, join codes, diagnostics, latency handling | Planned |
+| 3. Multiplayer | Hosting, joining mid-match, prediction and reconciliation, server-authoritative combat | Built; tested on one PC and over a simulated bad link. Needs a match between two PCs |
+| 4. Internet play | Join codes, tunnel addresses, router port opening (UPnP), ping display, timeouts | Built; the internet paths (UPnP, a real tunnel) have not been tried yet |
 | 5. Polish | Team mode, menus, key remapping, settings, .exe build | Planned |
