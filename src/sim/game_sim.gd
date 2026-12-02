@@ -91,7 +91,7 @@ func step(inputs: Dictionary) -> void:
 			var spread_mult := tuning.crouch_spread_mult if p.crouching else 1.0
 			WeaponSystem.step(p, inp, weapons.get_def(p.weapon_id), rng, projectiles, events, dt, spread_mult)
 			_step_actions(p, inp, dt)
-			_step_pickups(p, inp)
+			_step_pickups(p)
 			_step_vitals(p, dt)
 		else:
 			p.respawn_left -= dt
@@ -212,7 +212,6 @@ func _spawn(p: PlayerState) -> void:
 	p.grenades = tuning.grenades_start
 	p.throw_wait = 0.0
 	p.melee_wait = 0.0
-	p.swap_offer = &""
 	WeaponSystem.give_loadout(p, loadout, weapons)
 	events.append({"type": &"spawned", "id": p.id, "pos": p.pos})
 
@@ -320,12 +319,8 @@ func _step_actions(p: PlayerState, inp: InputFrame, dt: float) -> void:
 		events.append({"type": &"melee", "id": p.id, "pos": origin, "dir": dir, "hit": hit})
 
 
-## Walking over a pickup takes it when it is useful. A weapon you have no room
-## for is offered instead and taken with the use key.
-func _step_pickups(p: PlayerState, inp: InputFrame) -> void:
-	var use_pressed := inp.use and not p.use_was_down
-	p.use_was_down = inp.use
-	p.swap_offer = &""
+## Walking over a pickup takes it when it is useful. No key is involved.
+func _step_pickups(p: PlayerState) -> void:
 	if world.pickups.is_empty():
 		return
 	var b := p.box(tuning)
@@ -336,12 +331,12 @@ func _step_pickups(p: PlayerState, inp: InputFrame) -> void:
 		var at: Vector2 = pk["pos"]
 		if not b.intersects(Rect2(at.x - 24.0, at.y - 52.0, 48.0, 56.0)):
 			continue
-		if _take_pickup(p, pk, use_pressed):
+		if _take_pickup(p, pk):
 			pickup_wait[i] = pk["respawn"]
 			events.append({"type": &"pickup", "id": p.id, "kind": pk["kind"], "item": pk["item"], "pos": at, "index": i})
 
 
-func _take_pickup(p: PlayerState, pk: Dictionary, use_pressed: bool) -> bool:
+func _take_pickup(p: PlayerState, pk: Dictionary) -> bool:
 	var kind: StringName = pk["kind"]
 	match kind:
 		&"health":
@@ -364,11 +359,11 @@ func _take_pickup(p: PlayerState, pk: Dictionary, use_pressed: bool) -> bool:
 			p.grenades = mini(tuning.grenades_max, p.grenades + 2)
 			return true
 		&"weapon":
-			return _take_weapon(p, weapons.get_def(pk["item"]), use_pressed)
+			return _take_weapon(p, weapons.get_def(pk["item"]))
 	return false
 
 
-func _take_weapon(p: PlayerState, def: WeaponDef, use_pressed: bool) -> bool:
+func _take_weapon(p: PlayerState, def: WeaponDef) -> bool:
 	if def == null:
 		return false
 	WeaponSystem.stash(p)
@@ -385,28 +380,24 @@ func _take_weapon(p: PlayerState, def: WeaponDef, use_pressed: bool) -> bool:
 		var slot := WeaponSystem.add_weapon(p, def)
 		WeaponSystem.switch_to(p, slot, tuning.switch_time, events)
 		return true
-	# No room: swap out the weapon in hand, but never the unlimited sidearm.
-	p.swap_offer = def.id
-	if not use_pressed:
+	# No room: a carried gun makes way for the new one. Never the unlimited
+	# sidearm, and the gun in hand only when there is nothing else to drop.
+	var slot := -1
+	for i in p.inv_ids.size():
+		var d := weapons.get_def(p.inv_ids[i])
+		if d == null or d.reserve_ammo < 0:
+			continue
+		slot = i
+		if i != p.active_slot:
+			break
+	if slot < 0:
 		return false
-	var slot := p.active_slot
-	var held := weapons.get_def(p.inv_ids[slot])
-	if held != null and held.reserve_ammo < 0:
-		slot = -1
-		for i in p.inv_ids.size():
-			var d := weapons.get_def(p.inv_ids[i])
-			if d != null and d.reserve_ammo >= 0:
-				slot = i
-				break
-		if slot < 0:
-			return false
 	WeaponSystem.replace_weapon(p, slot, def)
 	if slot != p.active_slot:
 		WeaponSystem.switch_to(p, slot, tuning.switch_time, events)
 	else:
 		p.cooldown = tuning.switch_time
 		events.append({"type": &"switch", "id": p.id, "weapon": p.weapon_id})
-	p.swap_offer = &""
 	return true
 
 

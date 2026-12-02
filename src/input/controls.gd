@@ -2,18 +2,20 @@ class_name Controls
 extends RefCounted
 ## The action list and default bindings. Actions are registered from this table
 ## at startup, so rebinding (Milestone 5) only has to edit InputMap and save it.
+##
+## "Up" is one key for the player: W, Space and the up arrow are bound to both
+## jump and jetpack, so pressing it hops off the ground and holding it flies.
 
 const DEFAULTS := {
 	&"move_left": [{"key": KEY_A}, {"key": KEY_LEFT}],
 	&"move_right": [{"key": KEY_D}, {"key": KEY_RIGHT}],
-	&"jump": [{"key": KEY_SPACE}, {"key": KEY_W}],
-	&"crouch": [{"key": KEY_S}, {"key": KEY_CTRL}, {"key": KEY_DOWN}],
-	&"jetpack": [{"key": KEY_SHIFT}, {"mouse": MOUSE_BUTTON_RIGHT}],
+	&"jump": [{"key": KEY_W}, {"key": KEY_SPACE}, {"key": KEY_UP}],
+	&"jetpack": [{"key": KEY_W}, {"key": KEY_SPACE}, {"key": KEY_UP}, {"key": KEY_SHIFT}],
+	&"crouch": [{"key": KEY_S}, {"key": KEY_DOWN}, {"key": KEY_CTRL}],
 	&"fire": [{"mouse": MOUSE_BUTTON_LEFT}],
+	&"grenade": [{"mouse": MOUSE_BUTTON_RIGHT}, {"key": KEY_G}],
+	&"melee": [{"mouse": MOUSE_BUTTON_MIDDLE}, {"key": KEY_V}, {"key": KEY_E}],
 	&"reload": [{"key": KEY_R}],
-	&"grenade": [{"key": KEY_G}],
-	&"melee": [{"key": KEY_E}],
-	&"use": [{"key": KEY_F}],
 	&"weapon_next": [{"mouse": MOUSE_BUTTON_WHEEL_DOWN}],
 	&"weapon_prev": [{"mouse": MOUSE_BUTTON_WHEEL_UP}],
 	&"weapon_last": [{"key": KEY_Q}],
@@ -26,28 +28,19 @@ const DEFAULTS := {
 	&"debug_overlay": [{"key": KEY_F3}],
 }
 
-const LABELS := {
-	&"move_left": "Move left",
-	&"move_right": "Move right",
-	&"jump": "Jump",
-	&"crouch": "Crouch",
-	&"jetpack": "Jetpack",
-	&"fire": "Shoot",
-	&"reload": "Reload",
-	&"grenade": "Throw grenade",
-	&"melee": "Melee",
-	&"use": "Swap weapon",
-	&"weapon_next": "Next weapon",
-	&"weapon_prev": "Previous weapon",
-	&"weapon_last": "Last weapon",
-	&"weapon_1": "Weapon 1",
-	&"weapon_2": "Weapon 2",
-	&"weapon_3": "Weapon 3",
-	&"scoreboard": "Scoreboard",
-	&"pause": "Pause",
-	&"fullscreen": "Toggle fullscreen",
-	&"debug_overlay": "Debug overlay",
-}
+## What the player is told, in the order it is shown on the pause screen.
+const HELP: Array = [
+	["W  or  Space", "Fly up (tap to hop)"],
+	["A  /  D", "Move left and right"],
+	["S", "Crouch on the ground, dive in the air"],
+	["Mouse", "Aim"],
+	["Left button", "Shoot (hold to keep firing)"],
+	["Right button", "Throw a grenade"],
+	["Middle button  or  V", "Melee"],
+	["Wheel  or  1 2 3", "Switch weapon (Q for the last one)"],
+	["R", "Reload early"],
+	["Tab", "Scoreboard"],
+]
 
 
 static func register_defaults() -> void:

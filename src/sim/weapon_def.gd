@@ -6,6 +6,7 @@ var id: StringName = &""
 var display_name: String = ""
 ## bullet, rocket, grenade or melee.
 var kind: String = "bullet"
+## True keeps firing while the trigger is held; false needs a press per shot.
 var auto: bool = true
 var damage: float = 10.0
 var fire_interval: float = 0.1
@@ -37,7 +38,7 @@ var melee_range: float = 0.0
 var view_kick: float = 4.0
 var shake: float = 2.0
 var muzzle_length: float = 44.0
-var look_ahead: float = 0.28
+var look_ahead: float = 0.18
 var view_style: String = "rifle"
 var sound: String = ""
 

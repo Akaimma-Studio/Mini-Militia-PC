@@ -32,6 +32,11 @@ var jet_brake_mult: float = 1.5
 var jet_max_rise: float = 560.0
 var jet_side_accel: float = 2400.0
 var jet_side_speed: float = 470.0
+## When true the tank never empties. The fuel numbers below still apply when
+## this is switched off (a host option later).
+var jet_unlimited: bool = true
+## Extra downward pull while holding crouch in the air.
+var dive_accel: float = 1500.0
 var fuel_max: float = 100.0
 var fuel_drain: float = 34.0
 var fuel_regen_ground: float = 42.0
@@ -66,6 +71,8 @@ var grenades_start: int = 2
 var grenades_max: int = 4
 var health_pack: float = 50.0
 var boost_time: float = 12.0
+## Flight and run speed multiplier while a boost pickup is active.
+var boost_speed_mult: float = 1.35
 
 # Rounds
 var kill_limit: int = 15

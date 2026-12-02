@@ -167,17 +167,13 @@ func _draw() -> void:
 	elif not me.alive:
 		_draw_death(me, w, h)
 	else:
-		if me.swap_offer != &"":
-			var def := sim.weapons.get_def(me.swap_offer)
-			if def != null:
-				_text(Vector2(w * 0.5, h - 190.0), "F   swap for %s" % def.display_name, 26, AMMO, 0)
 		if _hint_left > 0.0:
 			var a := clampf(_hint_left / 1.5, 0.0, 1.0)
 			_text(Vector2(w * 0.5, h - 150.0),
-					"A / D  move      Space  jump      Shift  jetpack      S  crouch      Mouse  aim and shoot      R  reload",
+					"W or Space  fly      A / D  move      S  crouch or dive      Mouse  aim      Left button  shoot",
 					20, Color(TEXT, a), 0)
 			_text(Vector2(w * 0.5, h - 120.0),
-					"Wheel or 1 2 3  switch weapon      G  grenade      E  melee      F  swap weapon      Tab  scores",
+					"Right button  grenade      Middle button or V  melee      Wheel or 1 2 3  switch weapon      Esc  all controls",
 					20, Color(TEXT, a), 0)
 	if _banner_left > 0.0 and sim.match_over_left <= 0.0:
 		var a := clampf(_banner_left / 0.4, 0.0, 1.0)
@@ -189,8 +185,13 @@ func _draw() -> void:
 		_draw_debug(me)
 	if paused:
 		draw_rect(Rect2(0, 0, w, h), Color(0.04, 0.05, 0.1, 0.62))
-		_text(Vector2(w * 0.5, h * 0.44), "PAUSED", 84, TEXT, 0)
-		_text(Vector2(w * 0.5, h * 0.44 + 56.0), "Esc  resume          Q  quit to desktop", 24, DIM, 0)
+		_text(Vector2(w * 0.5, h * 0.2), "PAUSED", 84, TEXT, 0)
+		_text(Vector2(w * 0.5, h * 0.2 + 52.0), "Esc  resume          Q  quit to desktop", 24, DIM, 0)
+		var y := h * 0.2 + 130.0
+		for row: Array in Controls.HELP:
+			_text(Vector2(w * 0.5 - 24.0, y), row[0], 24, AMMO, 1)
+			_text(Vector2(w * 0.5 + 24.0, y), row[1], 24, TEXT)
+			y += 40.0
 	elif show_crosshair and me.alive and sim.match_over_left <= 0.0:
 		_draw_crosshair()
 
@@ -222,6 +223,10 @@ func _draw_vitals(me: PlayerState, h: float) -> void:
 		label = "BOOST"
 		right = "%.0fs" % ceil(me.boost_left)
 		fuel = 1.0
+	elif t.jet_unlimited:
+		right = "FREE"
+		fuel = 1.0
+		fuel_col = FUEL.lightened(0.3) if me.jetting else FUEL
 	elif fuel < 0.2:
 		fuel_col = FUEL_LOW.lerp(Color.WHITE, 0.3 + 0.3 * sin(_time * 14.0))
 	elif me.jetting:

@@ -95,8 +95,8 @@ static func step(p: PlayerState, inp: InputFrame, def: WeaponDef, rng: RandomNum
 		return
 
 	var wants_reload := inp.reload and p.ammo < def.mag_size
-	var empty_trigger := p.ammo <= 0 and inp.fire
-	if (wants_reload or empty_trigger) and p.reserve != 0:
+	# An empty magazine reloads by itself when there are rounds to load.
+	if (wants_reload or p.ammo <= 0) and p.reserve != 0:
 		p.reload_left = def.reload_time
 		events.append({"type": &"reload_start", "id": p.id, "time": def.reload_time})
 		return

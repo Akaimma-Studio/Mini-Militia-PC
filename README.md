@@ -44,6 +44,7 @@ Options go after the script name:
 | `--map=ID` | Map file name in `data/maps` without `.json` | pinecrest |
 | `--name=TEXT` | Your name on the scoreboard | You |
 | `--volume=X` | Master volume from 0 to 1 | 0.5 |
+| `--zoom=X` | Camera zoom; smaller shows more of the map | 0.85 |
 | `--seed=N` | Fixed random seed, for repeatable matches | time based |
 
 `play.bat` finds Godot for you. winget does not create a plain `godot` command; if you want to call the engine
@@ -55,25 +56,21 @@ yourself, the executable is `Godot_v4.7.2-stable_win64.exe` under
 
 | Action | Input |
 | --- | --- |
+| Fly | Hold W or Space. A tap is a hop; holding keeps you climbing. Fuel never runs out |
 | Move | A / D (or arrow keys) |
-| Jump | Space (or W). Hold for a higher jump, tap for a hop |
-| Jetpack | Hold Shift (or right mouse button) |
-| Crouch | Hold S (or Ctrl) |
+| Crouch / dive | Hold S: crouch on the ground, drop faster in the air |
 | Aim | Mouse |
-| Shoot | Left mouse button |
-| Reload | R |
+| Shoot | Left mouse button. Every gun keeps firing while it is held |
+| Throw grenade | Right mouse button (or G) |
+| Melee | Middle mouse button (or V, or E) |
 | Switch weapon | Mouse wheel, or 1 / 2 / 3, or Q for the last one |
-| Throw grenade | G |
-| Melee | E |
-| Swap for the weapon at your feet | F |
+| Reload early | R. An empty magazine reloads by itself |
 | Scoreboard | Hold Tab |
-| Pause | Esc (then Q quits) |
+| Pause and control list | Esc (then Q quits) |
 | Fullscreen on/off | F11 |
 | Debug overlay | F3 |
 
-Tip: Windows opens a Sticky Keys prompt if you tap Shift five times quickly, which will interrupt a match.
-Either use the right mouse button for the jetpack, or turn the shortcut off in Windows Settings under
-Accessibility, Keyboard.
+Weapons, health and everything else on the map are picked up by walking over them.
 
 Bindings are defined in one table, [src/input/controls.gd](src/input/controls.gd). An in-game remapping
 screen is part of Milestone 5.
@@ -85,15 +82,15 @@ screen is part of Milestone 5.
   end of it. Shotgun pellets and SMG rounds simply stop at their range.
 - **Crouching** (on the ground only) takes your head out of the fight, halves blast damage, tightens your
   spread and slows you to a crawl.
-- **Jetpack.** Fuel only comes back while you are off the trigger, and much faster on the ground. Speed you
-  build in flight carries after you let go.
+- **Jetpack.** Fuel is unlimited. Speed you build in flight carries after you let go, and holding S in the
+  air brings you down fast. (The fuel-tank rules still exist behind `jet_unlimited` in `data/tuning.json`.)
 - **Blasts** throw people, including you. Your own explosives hurt you half as much.
 - **Health** creeps back if you avoid damage for a few seconds. Fresh spawns blink and are briefly shielded.
 - You spawn with a submachine gun, a pistol that never runs dry, two grenades and room for one more gun.
 
 | Weapon | Style | Notes |
 | --- | --- | --- |
-| P9 Sidekick | Pistol, one shot per click | Unlimited spare ammo; always with you |
+| P9 Sidekick | Pistol | Unlimited spare ammo; always with you |
 | Buzzer | Submachine gun | Fast and wild; best up close |
 | AR-7 Rattler | Assault rifle | The all-rounder; map pickup |
 | Boomstick | Shotgun, 8 pellets | Brutal inside a few steps, useless beyond; map pickup |
@@ -104,10 +101,10 @@ screen is part of Milestone 5.
 
 | Pickup | Effect |
 | --- | --- |
-| Weapon | Fills a free slot and is drawn at once. With full hands, press F to swap. Refills ammo if you own it |
+| Weapon | Fills a free slot and is drawn at once. With full hands, your spare gun makes way for it. Refills ammo if you own it |
 | Health | +50 health |
 | Armor | Soaks 60% of incoming damage until 50 points are used up |
-| Jet boost | 12 seconds of unlimited fuel |
+| Jet boost | 12 seconds of faster flight and running |
 | Grenades | +2, up to 4 |
 
 ## Sound
@@ -126,11 +123,11 @@ tweaks. Each one is a short recipe that is easy to change, and loudness per soun
 
 Runs without opening a window and exits non-zero on failure. Two parts:
 
-- **Simulation tests** (`tests/`, 69 checks): movement, jumping, jetpack and fuel; fire rate, magazines and
+- **Simulation tests** (`tests/`, 76 checks): movement, jumping, jetpack and fuel; fire rate, magazines and
   reloads; head and body hits, range falloff, crouching; every weapon class, switching, reserve ammo;
   rockets, grenades, blast falloff and walls; melee; armor and each pickup; round end and restart; the data
   files; the synthesized sounds; and a 90-second four-bot match that must stay inside the map.
-- **Input self-test** (`--selftest`, 23 checks): feeds synthetic key, mouse-button and mouse-wheel events
+- **Input self-test** (`--selftest`, 24 checks): feeds synthetic key, mouse-button and mouse-wheel events
   through the engine's normal input path and checks that the player really moves, crouches, flies, shoots,
   reloads, switches weapon, throws, swings and pauses.
 

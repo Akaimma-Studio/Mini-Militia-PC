@@ -153,19 +153,19 @@ func _process(delta: float) -> void:
 		focus = me.prev_pos.lerp(me.cur_pos, f)
 		# Long-range weapons let the view lean further toward the cursor.
 		var def := sim.weapons.get_def(me.state.weapon_id)
-		var want := def.look_ahead if def != null else 0.28
+		var want := def.look_ahead if def != null else 0.18
 		camera.look_ahead = lerpf(camera.look_ahead, want, 1.0 - exp(-delta * 6.0))
 
 	var cursor_offset: Vector2
 	if aim_override_active:
 		cursor_offset = (aim_override - focus).limit_length(420.0)
 	else:
-		cursor_offset = get_viewport().get_mouse_position() - vp * 0.5
+		cursor_offset = (get_viewport().get_mouse_position() - vp * 0.5) / camera.zoom.x
 	camera.update_rig(focus, cursor_offset, delta)
 
 	# Parallax: layers line up with the map when the camera sits at its lowest point.
 	var b := sim.world.bounds
-	var ref := Vector2(b.get_center().x, b.end.y - vp.y * 0.5)
+	var ref := Vector2(b.get_center().x, b.end.y - vp.y * 0.5 / camera.zoom.y)
 	var cam := camera.view_centre()
 	for layer in _backdrops:
 		layer.position = (cam - ref) * (1.0 - layer.factor)

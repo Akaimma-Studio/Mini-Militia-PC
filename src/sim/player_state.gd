@@ -25,7 +25,7 @@ var jumping: bool = false
 var fuel: float = 100.0
 var jetting: bool = false
 var fuel_wait: float = 0.0
-## Seconds of unlimited fuel left, from a boost pickup.
+## Seconds of faster (and free) flight left, from a boost pickup.
 var boost_left: float = 0.0
 
 # Vitals
@@ -51,9 +51,6 @@ var inv_ammo: Array[int] = []
 var inv_reserve: Array[int] = []
 var active_slot: int = 0
 var last_slot: int = 0
-## Weapon lying here that could be swapped in with the use key, or empty.
-var swap_offer: StringName = &""
-var use_was_down: bool = false
 
 # Grenades and melee
 var grenades: int = 0

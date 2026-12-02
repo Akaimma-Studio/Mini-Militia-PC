@@ -9,7 +9,7 @@ extends Node
 
 const BOT_NAMES: Array[String] = ["Rivet", "Gasket", "Sprocket", "Dynamo", "Piston", "Ratchet", "Flange"]
 
-## Command-line options (see README): bots, skill, map, kills, seed, name, volume,
+## Command-line options (see README): bots, skill, map, kills, seed, name, volume, zoom,
 ## and for automated runs: autopilot, selftest, no-grab, sound, shots, shot-every,
 ## quit-after, perf.
 var options: Dictionary = {}
@@ -67,6 +67,9 @@ func _ready() -> void:
 	view.name = "World"
 	add_child(view)
 	view.setup(sim, local_id)
+	if options.has("zoom"):
+		var z := clampf(float(options["zoom"]), 0.5, 1.5)
+		view.camera.zoom = Vector2(z, z)
 
 	var hud_layer := CanvasLayer.new()
 	hud_layer.layer = 10

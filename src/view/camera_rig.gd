@@ -5,8 +5,12 @@ extends Camera2D
 ## Higher is snappier.
 var follow_rate: float = 16.0
 ## Fraction of the cursor offset from screen centre that the view leans by.
-var look_ahead: float = 0.28
-var max_shake: float = 22.0
+var look_ahead: float = 0.18
+var max_shake: float = 14.0
+## Scales every shake request; lower is steadier.
+var shake_scale: float = 0.6
+## Below 1 shows more of the map.
+var base_zoom: float = 0.85
 
 var bounds: Rect2
 var _shake: float = 0.0
@@ -16,11 +20,12 @@ var _has_centre: bool = false
 
 func _ready() -> void:
 	position_smoothing_enabled = false
+	zoom = Vector2(base_zoom, base_zoom)
 	make_current()
 
 
 func add_shake(amount: float) -> void:
-	_shake = minf(_shake + amount, max_shake)
+	_shake = minf(_shake + amount * shake_scale, max_shake)
 
 
 func jump_to(point: Vector2) -> void:

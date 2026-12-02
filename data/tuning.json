@@ -26,6 +26,8 @@
   "jet_max_rise": 560,
   "jet_side_accel": 2400,
   "jet_side_speed": 470,
+  "jet_unlimited": true,
+  "dive_accel": 1500,
   "fuel_max": 100,
   "fuel_drain": 34,
   "fuel_regen_ground": 42,
@@ -56,6 +58,7 @@
   "grenades_max": 4,
   "health_pack": 50,
   "boost_time": 12,
+  "boost_speed_mult": 1.35,
 
   "kill_limit": 15,
   "match_over_time": 7,

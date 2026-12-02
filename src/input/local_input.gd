@@ -41,7 +41,6 @@ func sample(me: PlayerState, aim_point: Vector2) -> InputFrame:
 	_frame.reload = Input.is_action_pressed(&"reload")
 	_frame.grenade = Input.is_action_pressed(&"grenade")
 	_frame.melee = Input.is_action_pressed(&"melee")
-	_frame.use = Input.is_action_pressed(&"use")
 	_frame.slot = -1
 	if me != null:
 		if _wanted_slot >= me.inv_ids.size() or _wanted_slot == me.active_slot or not me.alive:

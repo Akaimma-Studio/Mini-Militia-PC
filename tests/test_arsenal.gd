@@ -117,6 +117,34 @@ func test_bullets_stop_at_their_range() -> void:
 	check(sim.projectiles.is_empty(), "spent pellets are removed")
 
 
+func test_empty_magazine_reloads_by_itself() -> void:
+	var sim := make_sim()
+	var p := place(sim, 1, 300.0)
+	p.ammo = 0
+	sim.step({})
+	check(p.reload_left > 0.0, "no key press needed to start the reload")
+	run(sim, seconds(sim, sim.weapons.get_def(p.weapon_id).reload_time) + 2)
+	check(p.ammo == sim.weapons.get_def(p.weapon_id).mag_size, "and the magazine ends up full")
+
+
+func test_every_gun_fires_while_the_trigger_is_held() -> void:
+	var db := real_weapons()
+	for id: StringName in db.defs:
+		var def: WeaponDef = db.defs[id]
+		if not def.is_slot_weapon():
+			continue
+		var sim := make_sim()
+		var p := place(sim, 1, 300.0)
+		arm(sim, p, [id])
+		var held := _inp(-PI / 2.0)
+		held.fire = true
+		var shots := 0
+		for i in seconds(sim, def.fire_interval * 2.5):
+			sim.step({1: held})
+			shots += count_events(sim, &"shot")
+		check(shots >= 2, "%s should keep firing while held, fired %d" % [id, shots])
+
+
 func test_shotgun_fires_a_spread_of_pellets() -> void:
 	var sim := make_sim()
 	var p := place(sim, 1, 300.0)
@@ -133,6 +161,7 @@ func test_semi_auto_needs_a_press_per_shot() -> void:
 	var sim := make_sim()
 	var p := place(sim, 1, 300.0)
 	arm(sim, p, [&"pistol"])
+	sim.weapons.get_def(&"pistol").auto = false  # the shipped guns all hold-to-fire
 	var held := _inp(-PI / 2.0)
 	held.fire = true
 	var shots := 0
@@ -319,19 +348,25 @@ func test_weapon_pickup_fills_a_free_slot_and_draws_it() -> void:
 	check(p.ammo == sim.weapons.get_def(&"shotgun").mag_size, "comes loaded")
 
 
-func test_full_hands_need_the_use_key_to_swap() -> void:
+func test_full_hands_trade_a_spare_gun_automatically() -> void:
 	var sim := make_sim(_pickup_world("weapon", "sniper"))
 	var p := place(sim, 1, 1000.0)
 	arm(sim, p, [&"rifle", &"pistol", &"smg"])
-	run(sim, 5)
-	check(not p.inv_ids.has(&"sniper"), "no automatic swap with full hands")
-	check(p.swap_offer == &"sniper", "the swap is offered")
-	var f := _inp()
-	f.use = true
-	sim.step({1: f})
-	check(p.inv_ids.has(&"sniper") and p.weapon_id == &"sniper", "use swaps the held weapon")
-	check(not p.inv_ids.has(&"rifle"), "the rifle was given up")
-	check(p.inv_ids.has(&"pistol"), "the sidearm is never swapped away")
+	sim.step({})
+	check(p.inv_ids.has(&"sniper") and p.weapon_id == &"sniper", "the new weapon is taken and drawn")
+	check(p.inv_ids.size() == 3, "still three weapons")
+	check(p.inv_ids.has(&"rifle"), "the gun that was in hand is kept")
+	check(not p.inv_ids.has(&"smg"), "the spare gun made way")
+	check(p.inv_ids.has(&"pistol"), "the sidearm is never given up")
+
+
+func test_only_gun_in_hand_is_traded_when_nothing_else_can_go() -> void:
+	var sim := make_sim(_pickup_world("weapon", "shotgun"))
+	sim.tuning.max_weapons = 2
+	var p := place(sim, 1, 1000.0)
+	arm(sim, p, [&"rifle", &"pistol"])
+	sim.step({})
+	check(p.weapon_id == &"shotgun" and p.inv_ids.has(&"pistol"), "rifle traded, sidearm kept (%s)" % str(p.inv_ids))
 
 
 func test_owned_weapon_pickup_refills_ammo() -> void:
@@ -344,23 +379,41 @@ func test_owned_weapon_pickup_refills_ammo() -> void:
 	check(p.reserve == sim.weapons.get_def(&"rifle").reserve_ammo, "spare ammo topped up")
 
 
-func test_boost_gives_unlimited_fuel_for_a_while() -> void:
+func test_boost_makes_flight_faster_for_a_while() -> void:
 	var tall := World.new()
-	tall.bounds = Rect2(0, 0, 2000, 9000)
-	tall.spawns = [Vector2(500, 9000)]
-	tall.pickups.append({"kind": &"boost", "item": &"", "pos": Vector2(1000, 9000), "respawn": 99.0})
+	tall.bounds = Rect2(0, 0, 2000, 30000)
+	tall.spawns = [Vector2(500, 30000)]
+	tall.pickups.append({"kind": &"boost", "item": &"", "pos": Vector2(1000, 30000), "respawn": 99.0})
 	tall.seal_bounds()
 	var sim := make_sim(tall)
 	var t := sim.tuning
-	var p := place(sim, 1, 1000.0, 9000.0)
+	var p := place(sim, 1, 1000.0, 30000.0)
 	sim.step({})
 	check(p.boost_left > 0.0, "boost collected")
 	var f := InputFrame.new()
 	f.jet = true
-	run(sim, seconds(sim, 5.0), {1: f})
-	near(p.fuel, t.fuel_max, 0.001, "five seconds of flight costs nothing while boosted")
+	run(sim, seconds(sim, 2.0), {1: f})
+	# Gravity is applied after thrust, so steady climb sits one tick of gravity under the cap.
+	near(-p.vel.y, t.jet_max_rise * t.boost_speed_mult - t.gravity * t.dt(), 1.0, "boosted climb speed")
 	run(sim, seconds(sim, t.boost_time), {1: f})
-	check(p.fuel < t.fuel_max, "the boost wears off")
+	check(p.boost_left == 0.0, "the boost wears off")
+	check(-p.vel.y <= t.jet_max_rise + 0.01, "and flight is back to normal speed (%.0f)" % -p.vel.y)
+
+
+func test_boost_refuels_when_fuel_is_limited() -> void:
+	var tall := World.new()
+	tall.bounds = Rect2(0, 0, 2000, 30000)
+	tall.spawns = [Vector2(500, 30000)]
+	tall.pickups.append({"kind": &"boost", "item": &"", "pos": Vector2(1000, 30000), "respawn": 99.0})
+	tall.seal_bounds()
+	var limited := real_tuning()
+	limited.jet_unlimited = false
+	var sim := make_sim(tall, limited)
+	var p := place(sim, 1, 1000.0, 30000.0)
+	var f := InputFrame.new()
+	f.jet = true
+	run(sim, seconds(sim, 5.0), {1: f})
+	near(p.fuel, limited.fuel_max, 0.001, "a boost means free flight while it lasts")
 
 
 func test_round_ends_at_kill_limit_and_restarts() -> void:

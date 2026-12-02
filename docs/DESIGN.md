@@ -109,8 +109,10 @@ forwards UDP to the host works: playit.gg, router port forwarding, a VPN mesh, o
 
 - **Name and look.** The brief's working title belongs to an existing game, so this project uses its own
   name, characters and art. The genre and mechanics are the reference, not the specific game.
-- **Jetpack refuel.** Fuel does not regenerate while the jetpack key is held, even on an empty tank. This
-  stops a sputtering hover and makes landing a real decision.
+- **Jetpack fuel is unlimited (changed at the user's request, overriding the brief's fuel system).** The
+  tank rules are still there behind `jet_unlimited` in `tuning.json`, tested, and can come back as a host
+  option: fuel drains while thrusting and does not regenerate while the key is held. With free flight the
+  boost pickup would do nothing, so it now makes flight and running 35% faster for its duration.
 - **Fire rate carry.** The weapon cooldown keeps the fraction of a tick it overshoots, so the rate in
   `weapons.json` is exact even when the interval is not a whole number of ticks.
 - **Mouse.** The system cursor position is used directly (hidden, with a drawn crosshair) for the lowest
@@ -120,15 +122,24 @@ forwards UDP to the host works: playit.gg, router port forwarding, a VPN mesh, o
   These are conventions the genre shares. The designs are this project's own, and nothing is modelled on
   another game's characters or maps. No third-party art or audio is used.
 - **Rules adopted from the genre.** A head zone worth +50%, full damage to half range then a slide to half,
-  crouching that removes the head zone and halves blast damage, and a boost pickup for unlimited fuel. The
+  crouching that removes the head zone and halves blast damage, and a boost pickup for the jetpack. The
   numbers are this project's own and live in `tuning.json` and `weapons.json`.
 - **Hit zones are rectangles.** A head box above a body box, both checked by the same swept test as walls.
   Cheap, exact for fast bullets, and trivial to replay on a client.
 - **Weapon switching sends a slot, not "next".** The wheel is latched on the input side into a wanted slot
   that is repeated every tick until the simulation shows it in hand, so a lost or repeated packet cannot skip
   a weapon. A wheel notch is shorter than a tick, so it is caught as an event rather than polled.
-- **Pickups.** Walking over something useful takes it. A new weapon is drawn at once; with full hands it is
-  offered and taken with a key, and the unlimited sidearm can never be swapped away.
+- **Pickups.** Walking over something useful takes it, with no key involved. A new weapon is drawn at once;
+  with full hands the spare gun makes way for it, and the unlimited sidearm is never given up.
+- **Controls reworked after the second round of feedback.** The user reported the controls as unintuitive
+  and picked all four suspects. (1) Flying is one key: W and Space are bound to both jump and jetpack, so a
+  tap hops and a hold flies; S crouches on the ground and dives in the air. (2) Every gun fires while the
+  trigger is held, and an empty magazine reloads by itself. (3) Grenade is the right mouse button, melee the
+  middle button or V, and weapons are picked up by walking over them; with full hands the spare gun makes
+  way, never the sidearm and never the gun in hand unless there is nothing else. (4) The camera is zoomed out
+  to 0.85, leans less toward the cursor and shakes less. The pause screen lists every control.
+  One consequence: every default jump key also thrusts, so the tap-versus-hold jump height from the brief
+  only shows as hop versus flight. The variable-height jump is still in the rules for a jump-only binding.
 - **Sound is synthesized.** Every sound is a short recipe of noise bursts and sine sweeps rendered at startup,
   so there are no audio assets to license. Since an automated build cannot listen, tests check level,
   clipping, length and the jet loop seam instead; automated runs are muted so they never play at the user.

@@ -31,14 +31,16 @@ static func step(p: PlayerState, inp: InputFrame, world: World, t: Tuning, dt: f
 
 	# --- Jetpack ---
 	var boosted := p.boost_left > 0.0
-	var can_burn := boosted or (p.fuel > 0.0 and (p.jetting or p.fuel >= t.fuel_restart_min))
+	var free_fuel := boosted or t.jet_unlimited
+	var speed_mult := t.boost_speed_mult if boosted else 1.0
+	var can_burn := free_fuel or (p.fuel > 0.0 and (p.jetting or p.fuel >= t.fuel_restart_min))
 	var jet_now := inp.jet and can_burn
 	if jet_now:
-		var thrust := t.jet_thrust * (t.jet_brake_mult if p.vel.y > 0.0 else 1.0)
+		var thrust := t.jet_thrust * speed_mult * (t.jet_brake_mult if p.vel.y > 0.0 else 1.0)
 		# Thrust never pushes past the rise cap, but it does not slow a faster jump either.
-		p.vel.y = maxf(p.vel.y - thrust * dt, minf(p.vel.y, -t.jet_max_rise))
-		if boosted:
-			p.fuel = t.fuel_max  # a boost pickup means free flight
+		p.vel.y = maxf(p.vel.y - thrust * dt, minf(p.vel.y, -t.jet_max_rise * speed_mult))
+		if free_fuel:
+			p.fuel = t.fuel_max
 		else:
 			p.fuel = maxf(0.0, p.fuel - t.fuel_drain * dt)
 		p.fuel_wait = t.fuel_regen_delay
@@ -62,7 +64,7 @@ static func step(p: PlayerState, inp: InputFrame, world: World, t: Tuning, dt: f
 	p.crouching = inp.crouch and p.on_ground and not jet_now
 
 	# --- Horizontal ---
-	var max_speed := t.jet_side_speed if jet_now else t.run_speed
+	var max_speed := (t.jet_side_speed if jet_now else t.run_speed) * speed_mult
 	if p.crouching:
 		max_speed *= t.crouch_speed_mult
 	var target := move * max_speed
@@ -87,6 +89,8 @@ static func step(p: PlayerState, inp: InputFrame, world: World, t: Tuning, dt: f
 
 	# --- Gravity ---
 	var g := t.gravity * (t.fall_gravity_mult if p.vel.y > 0.0 else 1.0)
+	if inp.crouch and not p.on_ground and not jet_now:
+		g += t.dive_accel  # holding down in the air drops you faster
 	p.vel.y = minf(p.vel.y + g * dt, t.max_fall_speed)
 
 	# --- Move and collide, one axis at a time ---

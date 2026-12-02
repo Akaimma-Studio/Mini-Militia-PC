@@ -108,8 +108,19 @@ func _run() -> void:
 	await _ticks(40)
 	_check(me.jetting, "Shift fires the jetpack")
 	_check(me.pos.y < y0 - 80.0, "jetpack climbs (rose %.0f px)" % (y0 - me.pos.y))
-	_check(me.fuel < fuel0 - 10.0, "jetpack burns fuel (%.0f -> %.0f)" % [fuel0, me.fuel])
+	_check(me.fuel >= fuel0, "fuel is unlimited (%.0f -> %.0f)" % [fuel0, me.fuel])
 	_key(KEY_SHIFT, false)
+	waited = 0
+	while not me.on_ground and waited < 400:
+		await _ticks(1)
+		waited += 1
+	await _ticks(10)
+
+	y0 = me.pos.y
+	_key(KEY_W, true)
+	await _ticks(40)
+	_check(me.jetting and me.pos.y < y0 - 150.0, "holding W alone takes off and keeps flying (rose %.0f px)" % (y0 - me.pos.y))
+	_key(KEY_W, false)
 	await _ticks(150)
 
 	# The flight may have collected a weapon; make sure an automatic one is in hand.
@@ -142,17 +153,20 @@ func _run() -> void:
 	_check(me.active_slot == before, "Q returns to the last weapon")
 
 	var g0 := me.grenades
-	await _tap(KEY_G)
-	_check(me.grenades == g0 - 1, "G throws a grenade (%d -> %d)" % [g0, me.grenades])
+	_mouse(MOUSE_BUTTON_RIGHT, true)
+	await _ticks(3)
+	_mouse(MOUSE_BUTTON_RIGHT, false)
+	await _ticks(3)
+	_check(me.grenades == g0 - 1, "right mouse button throws a grenade (%d -> %d)" % [g0, me.grenades])
 	var swings := 0
-	_key(KEY_E, true)
+	_mouse(MOUSE_BUTTON_MIDDLE, true)
 	for i in 4:
 		await _ticks(1)
 		for e in sim.events:
 			if e["type"] == &"melee":
 				swings += 1
-	_key(KEY_E, false)
-	_check(swings == 1, "E swings once (%d)" % swings)
+	_mouse(MOUSE_BUTTON_MIDDLE, false)
+	_check(swings == 1, "middle mouse button swings once (%d)" % swings)
 	await _ticks(130)  # let the grenade go off
 
 	_key(KEY_ESCAPE, true)
