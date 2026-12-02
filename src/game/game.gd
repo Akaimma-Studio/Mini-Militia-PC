@@ -27,7 +27,7 @@ const SILENCE_TICKS := 6 * 60
 ## Command-line options (see README): bots, skill, map, kills, seed, name, volume, zoom, spawn,
 ## host, port, bind, upnp, tunnel, join,
 ## and for automated runs: autopilot, selftest, tour, no-grab, sound, shots, shot-every,
-## quit-after, perf, netlog.
+## quit-after, perf, netlog, pause-at.
 var options: Dictionary = {}
 
 var mode: Mode = Mode.SOLO
@@ -135,7 +135,9 @@ func _ready() -> void:
 
 func _player_name() -> String:
 	var n := str(options.get("name", "")).strip_edges().substr(0, 16)
-	return n if n != "" else "You"
+	if n != "":
+		return n
+	return "Host" if options.has("host") else "You"
 
 
 # --- Hosting and joining ---------------------------------------------------------
@@ -275,6 +277,8 @@ func _start_presentation() -> void:
 	hud.local_id = local_id
 	hud.networked = mode != Mode.SOLO
 	hud.net_lines = _net_lines()
+	if mode == Mode.HOST and not join_codes.is_empty():
+		hud.net_hint = "Hosting. Friends join with the code  %s   (Esc shows it again)" % join_codes[join_codes.size() - 1][1]
 	hud_layer.add_child(hud)
 
 	if options.has("autopilot"):
@@ -309,6 +313,8 @@ func _physics_process(_delta: float) -> void:
 	elif sim != null and (mode == Mode.HOST or not paused):
 		_local_tick()
 	_ticks_run += 1
+	if options.has("pause-at") and _ticks_run == int(options["pause-at"]) and hud != null:
+		paused = true  # for capturing the pause screen in an automated run
 	if _quit_after > 0 and _ticks_run >= _quit_after:
 		if _perf:
 			_print_perf()

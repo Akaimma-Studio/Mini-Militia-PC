@@ -370,3 +370,59 @@ func test_joining_late_leaving_and_a_full_game() -> void:
 			turned_away += 1
 	check(playing == 2, "two fit (%d playing)" % playing)
 	check(turned_away == 1, "the other is told the game is full (%d refused)" % turned_away)
+
+
+# --- Join codes ---------------------------------------------------------------
+
+func test_join_codes_round_trip() -> void:
+	var code := JoinCode.encode("192.168.1.42")
+	check(code.length() == 9 and code[4] == "-", "the usual port gives two groups of four: %s" % code)
+	var back := JoinCode.decode(code)
+	check(back["ok"] and back["host"] == "192.168.1.42" and back["port"] == NetProto.DEFAULT_PORT, "and decodes to the same address")
+	var long := JoinCode.encode("203.0.113.9", 31234)
+	check(long.length() == 14, "another port gives three groups: %s" % long)
+	back = JoinCode.decode(long.to_lower().replace("-", " "))
+	check(back["ok"] and back["host"] == "203.0.113.9" and back["port"] == 31234, "typed in lower case with spaces it still works")
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 9
+	var all_ok := true
+	for i in 500:
+		var ip := "%d.%d.%d.%d" % [rng.randi_range(1, 255), rng.randi_range(0, 255), rng.randi_range(0, 255), rng.randi_range(0, 255)]
+		var port := NetProto.DEFAULT_PORT if i % 2 == 0 else rng.randi_range(1024, 65535)
+		var d := JoinCode.decode(JoinCode.encode(ip, port))
+		if not d["ok"] or d["host"] != ip or d["port"] != port:
+			all_ok = false
+	check(all_ok, "500 random addresses survive the trip")
+	check(JoinCode.encode("not an address") == "" and JoinCode.encode("1.2.3.999") == "", "nonsense gives no code")
+
+
+func test_a_mistyped_code_is_caught() -> void:
+	var code := JoinCode.encode("192.168.1.42").replace("-", "")
+	var caught := 0
+	var tried := 0
+	for i in code.length():
+		for ch in JoinCode.ALPHABET:
+			if ch == code[i]:
+				continue
+			tried += 1
+			var wrong := code.substr(0, i) + ch + code.substr(i + 1)
+			if not JoinCode.decode(wrong)["ok"]:
+				caught += 1
+	check(caught == tried, "every single wrong character is caught (%d of %d)" % [caught, tried])
+	check(not JoinCode.decode("ABCD")["ok"], "too short is refused")
+	check(not JoinCode.decode("ABCD-EF0H")["ok"], "a zero is refused with a hint")
+	check(str(JoinCode.decode("ABCD-EF0H")["error"]).contains("0, 1, I or O"), "and the hint says why")
+
+
+func test_the_join_box_takes_codes_and_addresses() -> void:
+	var t := JoinCode.parse_target("  " + JoinCode.encode("10.0.0.7") + " ")
+	check(t["ok"] and t["host"] == "10.0.0.7", "a code")
+	t = JoinCode.parse_target("example.tunnel.host:31234")
+	check(t["ok"] and t["host"] == "example.tunnel.host" and t["port"] == 31234, "a host name with a port")
+	t = JoinCode.parse_target("203.0.113.9")
+	check(t["ok"] and t["host"] == "203.0.113.9" and t["port"] == NetProto.DEFAULT_PORT, "a bare address gets the usual port")
+	t = JoinCode.parse_target("localhost")
+	check(t["ok"] and t["host"] == "localhost", "localhost")
+	check(not JoinCode.parse_target("")["ok"], "nothing typed")
+	check(not JoinCode.parse_target("host:notaport")["ok"], "a bad port")
+

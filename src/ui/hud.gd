@@ -34,6 +34,8 @@ var networked: bool = false
 var net_lines: Array[String] = []
 ## A short confirmation under those lines ("Copied ...").
 var net_note: String = ""
+## Shown with the opening control hints: how others get in.
+var net_hint: String = ""
 
 var _feed: Array[Dictionary] = []
 var _font: Font
@@ -189,6 +191,8 @@ func _draw() -> void:
 	else:
 		if _hint_left > 0.0:
 			var a := clampf(_hint_left / 1.5, 0.0, 1.0)
+			if net_hint != "":
+				_text(Vector2(w * 0.5, h - 196.0), net_hint, 26, Color(GOLD, a), 0)
 			_text(Vector2(w * 0.5, h - 150.0),
 					"W or Space  fly      A / D  move      S  crouch or dive      Mouse  aim      Left button  shoot",
 					20, Color(TEXT, a), 0)
