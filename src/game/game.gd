@@ -21,6 +21,7 @@ enum Mode { SOLO, HOST, CLIENT }
 const BOT_NAMES: Array[String] = ["Rivet", "Gasket", "Sprocket", "Dynamo", "Piston", "Ratchet", "Flange"]
 ## Ticks to wait for a host to answer before giving up.
 const CONNECT_TICKS := 8 * 60
+const BS := "\\"
 ## The same when joining by game code: the two routers may need a few tries.
 const CODE_CONNECT_TICKS := 14 * 60
 ## Joining by game code makes several attempts, each from a fresh port.
@@ -45,8 +46,9 @@ const FIRST_PLAIN_ATTEMPT := 6
 const ATTEMPT_MSEC := 2500
 ## At the start of each attempt, how long the joiner listens on its port for the host's packets.
 const LISTEN_MSEC := 500
-## In a quiet attempt, how long the joiner waits to hear the host after saying it is ready.
-const QUIET_LISTEN_MSEC := 2500
+## In a quiet attempt, how long the joiner stays silent after its note has
+## reached the host, so that the host's first packet is on its way before ours.
+const QUIET_WAIT_MSEC := 400
 ## Ticks of silence from the host before the connection counts as lost.
 const SILENCE_TICKS := 6 * 60
 
@@ -109,8 +111,13 @@ var _first_attempt: int = 0
 var _last_attempt: int = 0
 var _ear: PacketPeerUDP
 var _opener: TtlPunch
+var _opener_failures: int = 0
+## What happened in the attempt under way, for the log: "ok", "failed" or "not used".
+var _try_helper: String = "not used"
+var _try_heard: String = "not checked"
 ## False until the port whose address was looked up at the start has been used for an attempt.
 var _port_used: bool = false
+var _attempt_logged: int = -1
 var _listen_until: int = 0
 var _heard_port: int = 0
 ## Over all attempts: how often the host's packets reached this PC from the
@@ -317,9 +324,10 @@ func _host_meet_tick() -> void:
 		return
 	var dt := 1.0 / _tuning.tick_rate
 	var aimed: Array = _host_meet.tick(dt)
-	if _netlog and not aimed.is_empty() and _host_meet.notes_seen > _notes_logged:
+	if not aimed.is_empty() and _host_meet.notes_seen > _notes_logged:
 		_notes_logged = _host_meet.notes_seen
-		print("netlog host first fires for note %d at %d ms" % [_notes_logged, Time.get_unix_time_from_system() * 1000.0 as int % 100000])
+		print("host: note %d from a player who wants to join; sending toward them (at %d ms, %d joined so far)" % [
+			_notes_logged, Time.get_unix_time_from_system() * 1000.0 as int % 100000, _server.player_count()])
 	for target: Array in aimed:
 		_punches_aimed += 1
 		if not _loopback_only():
@@ -555,32 +563,38 @@ func _attempt_tick() -> void:
 			if not _opener.done:
 				return
 			_opener.finish()
+			_try_helper = "ok" if _opener.ok else "failed"
 			if not _opener.ok:
-				# This PC would not send them (PowerShell missing or blocked): do
-				# without, here and for the rest of this join.
-				if _netlog:
-					print("netlog short-lived packets are not available on this PC")
-				while _attempt < _last_attempt and ATTEMPTS[_attempt][2] > 0:
-					_attempt += 1
-				_attempt_phase = 0
-				_port_used = false
+				# This PC would not send them. Once can be bad luck with the port;
+				# twice running means PowerShell is missing or blocked, and the
+				# quiet tries are dropped for the rest of this join.
+				_opener_failures += 1
+				if _opener_failures >= 2:
+					while _attempt < _last_attempt and ATTEMPTS[_attempt + 1][2] > 0:
+						_attempt += 1
+				if not _next_attempt():
+					_end(_no_answer())
 				return
-			# Our routers now expect the host. Say so, and listen without making a
-			# sound: nothing of ours may reach the host's network before it has sent.
+			_opener_failures = 0
+			# Our routers now expect the host. Say so, and keep quiet until the host
+			# has had time to send: nothing of ours may reach its network first.
 			_open_ear()
 			_join_meet.announce(_join_public, _attempt, 0)
 			_announced_at = now
-			_listen_until = now + QUIET_LISTEN_MSEC
+			_fire_at = 0
 			_attempt_phase = 7
 		7:
+			# The host fires within a tick of reading the note, and our own note
+			# coming back tells us when that is. A little after it, answer from the
+			# game's own socket whether or not the host was heard here: this PC's
+			# firewall may hide the host's packets from the listening socket, but
+			# it lets answers to the game's own connection through.
 			_listen()
-			if _heard_port != 0:
+			if _fire_at == 0 and (_join_meet.echoed or now - _announced_at > 1500):
+				_fire_at = now + QUIET_WAIT_MSEC
+			elif _fire_at != 0 and now >= _fire_at:
 				_count_heard()
-				_attempt_connect(now)  # the host is through to us: now it is safe to answer
-			elif now > _listen_until:
-				_count_heard()
-				if not _next_attempt():
-					_end(_no_answer())
+				_attempt_connect(now)
 
 
 func _open_ear() -> void:
@@ -617,14 +631,13 @@ func _count_heard() -> void:
 	var expected := int(_join_meet.host_public[1])
 	if _heard_port == 0:
 		_heard_none += 1
+		_try_heard = "no"
 	elif _heard_port == expected:
 		_heard_same += 1
+		_try_heard = "yes"
 	else:
 		_heard_moved += 1
-	if _netlog:
-		print("netlog try %d (%s) heard the host: %s" % [
-			_attempt - _first_attempt + 1, "quiet opening, %d hops" % ATTEMPTS[_attempt][2] if ATTEMPTS[_attempt][2] > 0 else "both at once",
-			"no" if _heard_port == 0 else ("yes, from the port it announced" if _heard_port == expected else "yes, but from a different port")])
+		_try_heard = "yes, from a different port than announced"
 
 
 ## Opens the game's own connection on the attempt's port and starts connecting.
@@ -656,7 +669,22 @@ func _attempt_connect(now: int) -> void:
 
 ## The attempt under way has failed. Starts the next one, or returns false
 ## when there are none left.
+## One line per attempt in the game's log file, so a join that fails can be
+## read afterwards without anyone having had to watch it.
+func _log_try(linked: bool) -> void:
+	if _room == "" or _attempt_logged == _attempt:
+		return
+	_attempt_logged = _attempt
+	var hops: int = ATTEMPTS[_attempt][2]
+	var kind := "quiet opening, %d hops" % hops if hops > 0 and _try_helper != "not used" else "both at once (host held %d ms, joiner %d ms)" % [ATTEMPTS[_attempt][0], ATTEMPTS[_attempt][1]]
+	print("join try %d of %d: %s; helper %s; host heard: %s; linked: %s" % [
+		_attempt - _first_attempt + 1, _last_attempt - _first_attempt + 1, kind, _try_helper, _try_heard, "yes" if linked else "no"])
+	_try_helper = "not used"
+	_try_heard = "not checked"
+
+
 func _next_attempt() -> bool:
+	_log_try(false)
 	if _room == "" or _attempt >= _last_attempt:
 		return false
 	_attempt += 1
@@ -1002,8 +1030,7 @@ func _client_tick() -> void:
 				_client.connected()
 				if _join_meet != null:
 					_join_meet.close()
-				if _netlog and _room != "":
-					print("netlog linked on try %d of %d" % [_attempt - _first_attempt + 1, _last_attempt - _first_attempt + 1])
+				_log_try(true)
 			EnetLink.CLOSED:
 				if view != null:
 					_end("The host ended the game.")
@@ -1088,7 +1115,7 @@ func _no_answer() -> String:
 	if _heard_moved > 0:
 		return found + "The host's packets reached this PC, but from a different port than the host announced (on %d of %d tries): the host's provider is moving its connections around, and the link could not be completed." % [_heard_moved, tries]
 	if tries > 0:
-		return found + "Nothing sent by the host reached this PC in %d tries, although both connections look able to link directly. The networks between the two of you are not letting a direct link through. Swapping who hosts is worth one try." % tries
+		return found + "The two games could not link in %d tries, although both connections look able to, and nothing from the host was heard on this PC. Swapping who hosts is worth one try. What each try did is in the game's log file (godot.log, in %%APPDATA%%%sGodot%sapp_userdata%sJetbrawl%slogs)." % [tries, BS, BS, BS, BS]
 	if host_nat == "ok":
 		return found + "Both internet connections look able to link directly, but the two games could not meet."
 	return found + "The host's game could not work out its own public address, so yours could not aim at it. Host the game yourself and send them your code."
