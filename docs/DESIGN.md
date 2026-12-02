@@ -151,6 +151,24 @@ was refused by their router, and they did not want to run a tunnel program). The
   a hold-back of 0 to 80 ms either way, then 900 ms either way for routers where one side plainly first
   is what works. The host fires on every tick for three seconds per attempt. This is a reasoned fix for
   an unseen cause: it has not yet been confirmed between those two homes.
+- **Measured, not guessed (after the simultaneous start also failed).** With the joiner hearing the host
+  on none of eleven tries, the next step was a test that one PC can run alone, against a public STUN
+  server that has a second port and will answer from it on request (RFC 5780 style;
+  `stun.voipgate.com`). On the user's connection: (1) a local port comes out of the same public port
+  toward both server ports; (2) an answer sent from the port we had not written to does not get in;
+  (3) after such uninvited answers, our own packet to that port leaves from a different public port
+  (65003 became 16618, 65004 became 19562). So the provider's NAT does punish an uninvited packet, and
+  since each side's first packet is uninvited at the other, neither order works, and simultaneity would
+  have to be closer than the one-way delay between two homes in one city, which a game tick cannot hit.
+  (4) If the PC first sends packets with a small hop limit to that port, the server's answers get in
+  three out of three and the port stays, for limits of 3 and up; 1 and 2 fail, which puts the
+  provider's NAT three hops out. That is the quiet opening now used: the joiner opens its own NAT with
+  short-lived packets that expire before the host's network, asks the host to send first, listens, and
+  only answers over the full distance once it has heard the host. No timing is involved. The hop limit
+  must reach our provider's NAT and stop short of theirs, so several are tried, each from a fresh port.
+  Godot cannot set a hop limit, so `TtlPunch` asks Windows through PowerShell (about half a second);
+  the address it is given comes from the other player's note and is checked to be a bare IPv4 address
+  before it is put on a command line. The same test through the game's own helper gave the same result.
 - No relay. Connections that cannot be punched (symmetric NAT on either side) fail with a message that
   says which side, and the lobby then offers UPnP and a tunnel address as manual ways in. A relay would
   fix those cases and needs a server with bandwidth, which this project does not have.

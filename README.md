@@ -236,12 +236,24 @@ each other at the same moment:
    the real connection goes straight from PC to PC. Nothing of the game itself passes through anyone's
    server.
 
-"At the same moment" matters. Many providers' networks remember a packet that turns up before anything
-was sent the other way, and from then on send the reply out through a different port, so the two games
-never meet. The joiner's note is therefore a starting gun: the host fires when it reads it, and the
-joiner fires when it sees its own note come back from the board. If that does not link them, the joiner
-tries again from a fresh port, up to eleven times in about half a minute, each time asking one side to
-hold back a few more milliseconds, and finally with one side plainly first.
+The order matters, and getting it wrong is what made the first real games fail. Many providers' networks
+punish an uninvited packet: if the other player's packet arrives before this PC has sent anything that
+way, the provider moves this PC's reply to a different public port, and the two games never meet. (On the
+connection this was measured on, the port jumped from 65003 to 16618.) Each side's first packet is
+uninvited at the other, so simply sending does not work, and nor did trying to send at the same instant.
+
+So the joiner opens its own side quietly first. It sends a few packets with a small hop limit: they pass
+its own routers, which note that this PC has sent to the host, and then expire on the way, so the host's
+network never sees them. Then it pins its note; the host sends, its packets are now expected and get
+through, and only when the joiner has actually heard the host does it answer with packets that travel the
+whole way. Measured on the same connection: with that opening, the far side's packets got in three times
+out of three and the port stayed put, from a hop limit of 3 upward. The right hop limit depends on where
+each provider's equipment sits, so the joiner tries several (4, 3, 5, 2, 6, 8), each from a fresh port,
+and after those falls back to both sides starting together. A join that cannot get through gives up
+after about half a minute and says on how many tries the host was heard.
+
+The engine cannot set a packet's hop limit, so the game asks Windows to send those few packets, through
+PowerShell. If that is unavailable the quiet tries are skipped.
 
 Two players behind the same router are simply pointed at each other's local address.
 
@@ -281,13 +293,14 @@ host's packets aimed at the address the joiner announced; a code for a game whos
 game has ended; the address lookup works against the real STUN servers, and this PC's router keeps one
 port for all destinations, which is the kind that can be reached. A full fight with eight players costs each
 client about 27 KB a second.
-**Not** yet working between two homes. The first real attempts, in both directions between two providers,
-found the game and then failed to link, with both connections looking reachable. The cause that fits is
-the one described above (the joiner used to fire well before the host), and the simultaneous start and
-the retries were built in answer to it; on one PC the two sides now start within about 10 ms of each
-other through the real meeting point. Whether that is enough between those two providers is not known
-until it is tried. If it is not, the remaining answer is a relay server that carries the game's traffic,
-which this project does not have. A phone hotspot is a poor stand-in for a second home: many of them are the kind that cannot be
+**Not** yet confirmed between two homes. The first real attempts, in both directions between two
+providers, found the game and then failed to link; a later version that started both sides together
+failed too, with the joiner hearing nothing from the host in eleven tries. The cause was then measured
+rather than guessed, on one of the two connections: an uninvited packet does make that provider move the
+port, and a short-lived opening packet does prevent it. The quiet opening described above is built on
+that measurement and works against a test server from that connection. What one PC cannot show is the
+whole exchange between two homes: that needs the next real try. If it still fails, the remaining answer
+is a relay server that carries the game's traffic, which this project does not have. A phone hotspot is a poor stand-in for a second home: many of them are the kind that cannot be
 reached, and a failure there says little about ordinary broadband. Also not checked: the firewall prompt,
 UPnP on a real router, a real tunnel.
 

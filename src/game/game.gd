@@ -28,13 +28,25 @@ const CODE_CONNECT_TICKS := 14 * 60
 ## first both at once, then with small shifts either way (the starting gun
 ## does not reach both at exactly the same moment), then plainly one side
 ## first for the routers where that works.
+## The third number, when not zero, makes it a quiet attempt instead: the
+## joiner first opens its own routers with packets that expire after that
+## many hops, and the host sends first. Measured on a real provider network,
+## that is what gets through where timing alone did not: the provider's own
+## address translation sat three hops out, and anything from 3 up worked.
+## Several hop counts are tried because the packet has to pass our provider's
+## equipment and still expire before the host's.
 const ATTEMPTS: Array = [
-	[0, 0], [0, 15], [15, 0], [0, 30], [30, 0], [0, 50], [50, 0], [0, 80], [80, 0], [0, 900], [900, 0],
+	[0, 0, 4], [0, 0, 3], [0, 0, 5], [0, 0, 2], [0, 0, 6], [0, 0, 8],
+	[0, 0, 0], [0, 20, 0], [20, 0, 0], [0, 900, 0], [900, 0, 0],
 ]
+## Index of the first attempt that does not use short-lived packets.
+const FIRST_PLAIN_ATTEMPT := 6
 ## How long one attempt is given.
 const ATTEMPT_MSEC := 2500
 ## At the start of each attempt, how long the joiner listens on its port for the host's packets.
 const LISTEN_MSEC := 500
+## In a quiet attempt, how long the joiner waits to hear the host after saying it is ready.
+const QUIET_LISTEN_MSEC := 2500
 ## Ticks of silence from the host before the connection counts as lost.
 const SILENCE_TICKS := 6 * 60
 
@@ -96,6 +108,9 @@ var _attempt_deadline: int = 0
 var _first_attempt: int = 0
 var _last_attempt: int = 0
 var _ear: PacketPeerUDP
+var _opener: TtlPunch
+## False until the port whose address was looked up at the start has been used for an attempt.
+var _port_used: bool = false
 var _listen_until: int = 0
 var _heard_port: int = 0
 ## Over all attempts: how often the host's packets reached this PC from the
@@ -446,7 +461,10 @@ func _join_tick() -> void:
 				_end(_join_meet.problem)
 			elif _join_meet.state == JoinMeet.State.FOUND:
 				# try-from and tries narrow the attempts down, for experiments.
-				_first_attempt = clampi(int(options.get("try-from", 0)), 0, ATTEMPTS.size() - 1)
+				# Two players behind one router reach each other on the local network;
+				# the quiet attempts, which wait to hear the host from outside, are no use there.
+				var start_at := FIRST_PLAIN_ATTEMPT if (_join_meet.same_address or _join_meet.host_public.is_empty() or _loopback_only()) else 0
+				_first_attempt = clampi(int(options.get("try-from", start_at)), 0, ATTEMPTS.size() - 1)
 				_last_attempt = mini(ATTEMPTS.size() - 1, _first_attempt + maxi(1, int(options.get("tries", ATTEMPTS.size()))) - 1)
 				_attempt = _first_attempt
 				_attempt_phase = 0
@@ -458,16 +476,26 @@ func _join_tick() -> void:
 ## One attempt at linking up, from a port of its own. The first reuses the
 ## port whose public address was looked up at the start; later ones look up
 ## a fresh one, because whatever went wrong on the way is tied to the port.
+##
+## There are two kinds of attempt (see ATTEMPTS). The quiet kind opens our
+## own routers with short-lived packets that never reach the host, then
+## asks the host to send first and waits to hear it before sending anything
+## that travels the whole way. The simultaneous kind has both sides start
+## together on the note's signal.
 func _attempt_tick() -> void:
 	var now := Time.get_ticks_msec()
 	_join_meet.tick()
 	if _join_meet.state == JoinMeet.State.FAILED:
 		_end(_join_meet.problem)  # the meeting point refused a note
 		return
+	var far: Array = _join_meet.host_public
+	var hops: int = ATTEMPTS[_attempt][2]
+	var quiet := hops > 0 and not _loopback_only() and not far.is_empty()
 	match _attempt_phase:
 		0:
-			_status.text = "Found game %s. Connecting ... (try %d of %d)" % [_target_text, _attempt + 1, _last_attempt + 1]
-			if _loopback_only() or _attempt == _first_attempt:
+			_status.text = "Found game %s. Connecting ... (try %d of %d)" % [_target_text, _attempt - _first_attempt + 1, _last_attempt - _first_attempt + 1]
+			if _loopback_only() or not _port_used:
+				_port_used = true
 				_attempt_phase = 2
 			else:
 				_join_port = 30000 + randi() % 20000
@@ -484,19 +512,18 @@ func _attempt_tick() -> void:
 			if _link != null:
 				_link.close()
 				_link = null
+			_ear = null
+			_heard_port = 0
+			if quiet and not _join_public.is_empty():
+				_opener = TtlPunch.new()
+				_opener.start(_join_port, far[0], far[1], hops)
+				_attempt_phase = 6
+				return
 			# For the first half second the port is held by a plain socket that can
 			# hear as well as send, which the game's own connection cannot: whether
 			# the host's packets reach us, and from which port, is what tells a
 			# blocked PC from a blocked network when an attempt fails.
-			_ear = null
-			var far: Array = _join_meet.host_public
-			if not _loopback_only() and not far.is_empty() and not _join_public.is_empty():
-				_ear = PacketPeerUDP.new()
-				if _ear.bind(_join_port) != OK:
-					_ear = null
-				else:
-					_ear.set_dest_address(far[0], far[1])
-			_heard_port = 0
+			_open_ear()
 			_join_meet.announce(_join_public, _attempt, ATTEMPTS[_attempt][0])
 			_announced_at = now
 			_attempt_phase = 3
@@ -511,55 +538,120 @@ func _attempt_tick() -> void:
 			if now < _fire_at:
 				return
 			if _netlog:
-				print("netlog try %d fires at %d ms (own note seen back: %s)" % [_attempt + 1, Time.get_unix_time_from_system() * 1000.0 as int % 100000, _join_meet.echoed])
+				print("netlog try %d fires at %d ms (own note seen back: %s)" % [_attempt - _first_attempt + 1, Time.get_unix_time_from_system() * 1000.0 as int % 100000, _join_meet.echoed])
 			_listen_until = now + (LISTEN_MSEC if _ear != null else 0)
 			_attempt_phase = 5
 			_attempt_tick()
 		5:
 			if _ear != null:
 				_ear.put_packet(EnetLink.PUNCH)
-				while _ear.get_available_packet_count() > 0:
-					var bytes := _ear.get_packet()
-					var from := _ear.get_packet_ip().trim_prefix("::ffff:")
-					if bytes == EnetLink.PUNCH and from == str(_join_meet.host_public[0]):
-						# Keep the expected port if it was heard at all; otherwise the one it came from.
-						if _heard_port != int(_join_meet.host_public[1]):
-							_heard_port = _ear.get_packet_port()
+				_listen()
 				if now < _listen_until:
 					return
-				_ear.close()
-				_ear = null
-				if _heard_port == 0:
-					_heard_none += 1
-				elif _heard_port == int(_join_meet.host_public[1]):
-					_heard_same += 1
-				else:
-					_heard_moved += 1
+				_count_heard()
+			_attempt_connect(now)
+		6:
+			# Waiting for the short-lived packets to have gone out.
+			if not _opener.done:
+				return
+			_opener.finish()
+			if not _opener.ok:
+				# This PC would not send them (PowerShell missing or blocked): do
+				# without, here and for the rest of this join.
 				if _netlog:
-					print("netlog try %d heard the host: %s" % [_attempt + 1, "no" if _heard_port == 0 else ("yes, from the port it announced" if _heard_port == int(_join_meet.host_public[1]) else "yes, but from a different port")])
-			_link = EnetLink.new()
-			var bind := "127.0.0.1" if _loopback_only() else "*"
-			if _link.open_client(bind, _join_port) != OK and _link.open_client(bind, 0) != OK:
-				_link = null
-				_end("Could not start a connection.")
+					print("netlog short-lived packets are not available on this PC")
+				while _attempt < _last_attempt and ATTEMPTS[_attempt][2] > 0:
+					_attempt += 1
+				_attempt_phase = 0
+				_port_used = false
 				return
-			# The public address goes first: it is the one that must leave from the port we announced.
-			var far: Array = _join_meet.host_public
-			var targets: Array = [] if options.has("public-only") else _join_meet.candidates.duplicate()
-			targets.erase(far)
-			if not far.is_empty():
-				# If the host's packets came from another port than it announced, that
-				# port is where its router is really listening for us.
-				targets.push_front([far[0], _heard_port] if _heard_port != 0 else far)
-			if _attempt < int(options.get("fail-tries", 0)):
-				targets = [["127.0.0.1", 9]]  # for testing the retries: an address nobody answers at
-			if targets.is_empty() or _link.connect_many(targets) != OK:
-				_link = null
-				_end("Could not start a connection.")
-				return
-			_punch_until = now + 700
-			_attempt_deadline = now + ATTEMPT_MSEC
-			_join_stage = 4
+			# Our routers now expect the host. Say so, and listen without making a
+			# sound: nothing of ours may reach the host's network before it has sent.
+			_open_ear()
+			_join_meet.announce(_join_public, _attempt, 0)
+			_announced_at = now
+			_listen_until = now + QUIET_LISTEN_MSEC
+			_attempt_phase = 7
+		7:
+			_listen()
+			if _heard_port != 0:
+				_count_heard()
+				_attempt_connect(now)  # the host is through to us: now it is safe to answer
+			elif now > _listen_until:
+				_count_heard()
+				if not _next_attempt():
+					_end(_no_answer())
+
+
+func _open_ear() -> void:
+	_ear = null
+	var far: Array = _join_meet.host_public
+	if _loopback_only() or far.is_empty() or _join_public.is_empty():
+		return
+	_ear = PacketPeerUDP.new()
+	if _ear.bind(_join_port) != OK:
+		_ear = null
+	else:
+		_ear.set_dest_address(far[0], far[1])
+
+
+## Notes whether any of the host's packets have arrived on our port.
+func _listen() -> void:
+	if _ear == null:
+		return
+	var far: Array = _join_meet.host_public
+	while _ear.get_available_packet_count() > 0:
+		var bytes := _ear.get_packet()
+		var from := _ear.get_packet_ip().trim_prefix("::ffff:")
+		if bytes == EnetLink.PUNCH and from == str(far[0]):
+			# Keep the expected port if it was heard at all; otherwise the one it came from.
+			if _heard_port != int(far[1]):
+				_heard_port = _ear.get_packet_port()
+
+
+func _count_heard() -> void:
+	if _ear == null:
+		return
+	_ear.close()
+	_ear = null
+	var expected := int(_join_meet.host_public[1])
+	if _heard_port == 0:
+		_heard_none += 1
+	elif _heard_port == expected:
+		_heard_same += 1
+	else:
+		_heard_moved += 1
+	if _netlog:
+		print("netlog try %d (%s) heard the host: %s" % [
+			_attempt - _first_attempt + 1, "quiet opening, %d hops" % ATTEMPTS[_attempt][2] if ATTEMPTS[_attempt][2] > 0 else "both at once",
+			"no" if _heard_port == 0 else ("yes, from the port it announced" if _heard_port == expected else "yes, but from a different port")])
+
+
+## Opens the game's own connection on the attempt's port and starts connecting.
+func _attempt_connect(now: int) -> void:
+	_link = EnetLink.new()
+	var bind := "127.0.0.1" if _loopback_only() else "*"
+	if _link.open_client(bind, _join_port) != OK and _link.open_client(bind, 0) != OK:
+		_link = null
+		_end("Could not start a connection.")
+		return
+	# The public address goes first: it is the one that must leave from the port we announced.
+	var far: Array = _join_meet.host_public
+	var targets: Array = [] if options.has("public-only") else _join_meet.candidates.duplicate()
+	targets.erase(far)
+	if not far.is_empty():
+		# If the host's packets came from another port than it announced, that
+		# port is where its router is really listening for us.
+		targets.push_front([far[0], _heard_port] if _heard_port != 0 else far)
+	if _attempt < int(options.get("fail-tries", 0)):
+		targets = [["127.0.0.1", 9]]  # for testing the retries: an address nobody answers at
+	if targets.is_empty() or _link.connect_many(targets) != OK:
+		_link = null
+		_end("Could not start a connection.")
+		return
+	_punch_until = now + 700
+	_attempt_deadline = now + ATTEMPT_MSEC
+	_join_stage = 4
 
 
 ## The attempt under way has failed. Starts the next one, or returns false
@@ -570,6 +662,9 @@ func _next_attempt() -> bool:
 	_attempt += 1
 	_attempt_phase = 0
 	_join_stage = 3
+	if _ear != null:
+		_ear.close()
+		_ear = null
 	if _link != null:
 		_link.close()
 		_link = null
@@ -708,6 +803,12 @@ func _close_net() -> void:
 	if _stun != null:
 		_stun.finish()
 		_stun = null
+	if _opener != null:
+		_opener.finish()
+		_opener = null
+	if _ear != null:
+		_ear.close()
+		_ear = null
 	_waiting_for_stun = false
 	# The board is moved out of this session first and given a few seconds to
 	# live, so a last note can still go out after the session itself is gone.
@@ -902,7 +1003,7 @@ func _client_tick() -> void:
 				if _join_meet != null:
 					_join_meet.close()
 				if _netlog and _room != "":
-					print("netlog linked on try %d of %d" % [_attempt + 1, _last_attempt + 1])
+					print("netlog linked on try %d of %d" % [_attempt - _first_attempt + 1, _last_attempt - _first_attempt + 1])
 			EnetLink.CLOSED:
 				if view != null:
 					_end("The host ended the game.")
