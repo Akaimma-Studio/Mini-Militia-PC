@@ -142,6 +142,12 @@ func on_tick() -> void:
 
 
 func _sync_players() -> void:
+	# A figure goes when its player has left, and also when the id now belongs
+	# to somebody else (a bot that stepped aside for a person in the same tick).
+	for id: int in player_views.keys():
+		if not sim.players.has(id) or player_views[id].state != sim.players[id]:
+			player_views[id].queue_free()
+			player_views.erase(id)
 	for id in sim.order:
 		if not player_views.has(id):
 			var pv := PlayerView.new()
@@ -153,10 +159,6 @@ func _sync_players() -> void:
 			pv.snap()
 			_players_root.add_child(pv)
 			player_views[id] = pv
-	for id: int in player_views.keys():
-		if not sim.players.has(id):
-			player_views[id].queue_free()
-			player_views.erase(id)
 
 
 func _process(delta: float) -> void:

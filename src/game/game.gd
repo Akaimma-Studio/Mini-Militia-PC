@@ -27,7 +27,7 @@ const SILENCE_TICKS := 6 * 60
 ## Command-line options (see README): bots, skill, map, kills, seed, name, volume, zoom, spawn,
 ## host, port, bind, upnp, tunnel, join,
 ## and for automated runs: autopilot, selftest, tour, no-grab, sound, shots, shot-every,
-## quit-after, perf, netlog, pause-at.
+## quit-after, perf, netlog, pause-at, leave-at.
 var options: Dictionary = {}
 
 var mode: Mode = Mode.SOLO
@@ -278,7 +278,7 @@ func _start_presentation() -> void:
 	hud.networked = mode != Mode.SOLO
 	hud.net_lines = _net_lines()
 	if mode == Mode.HOST and not join_codes.is_empty():
-		hud.net_hint = "Hosting. Friends join with the code  %s   (Esc shows it again)" % join_codes[join_codes.size() - 1][1]
+		hud.net_hint = "Hosting. Friends join with the code  %s   (Esc shows it again)" % join_codes[0][1]
 	hud_layer.add_child(hud)
 
 	if options.has("autopilot"):
@@ -315,6 +315,9 @@ func _physics_process(_delta: float) -> void:
 	_ticks_run += 1
 	if options.has("pause-at") and _ticks_run == int(options["pause-at"]) and hud != null:
 		paused = true  # for capturing the pause screen in an automated run
+	if options.has("leave-at") and _ticks_run == int(options["leave-at"]):
+		_end("")  # what pressing M on the pause screen does
+		return
 	if _quit_after > 0 and _ticks_run >= _quit_after:
 		if _perf:
 			_print_perf()
@@ -434,7 +437,12 @@ func _print_netlog(label: String) -> void:
 	if _client != null:
 		extra = "  snapshots %d, worst self-correction %.1f px, ping %d ms" % [
 			_client.snapshots_seen, _client.worst_self_correction, int(_link.ping_ms(_server_peer)) if _link != null else 0]
-	print("netlog %s %s me=%d  [%s]%s" % [Mode.keys()[mode], label, local_id, ", ".join(rows), extra])
+	var stale := 0
+	for id: int in view.player_views:
+		if not sim.players.has(id) or view.player_views[id].state != sim.players[id]:
+			stale += 1
+	print("netlog %s %s me=%d  [%s]  figures %d (stale %d)%s" % [
+		Mode.keys()[mode], label, local_id, ", ".join(rows), view.player_views.size(), stale, extra])
 
 
 func _process(_delta: float) -> void:

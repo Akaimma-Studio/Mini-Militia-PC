@@ -345,6 +345,7 @@ func test_joining_late_leaving_and_a_full_game() -> void:
 	check(b.state == NetClient.State.PLAYING, "Bo got in")
 	check(rig.server.sim.order.size() == 8 and rig.brains.size() == 6, "a bot stepped aside for Bo (%d players, %d bots)" % [rig.server.sim.order.size(), rig.brains.size()])
 	check(a.sim.order == rig.server.sim.order, "Ada sees the new roster")
+	check(b.my_id == 9, "Bo did not inherit the id of the bot that left (%d)" % b.my_id)
 	var colours := {}
 	for id in rig.server.sim.order:
 		colours[rig.server.sim.players[id].color_index] = true

@@ -23,6 +23,7 @@ var max_players: int = NetProto.MAX_PLAYERS
 var peers: Dictionary = {}
 
 var _carry: Array[Dictionary] = []
+var _last_id: int = 0
 var _idle := InputFrame.new()
 var _rules := NetProto.rules_hash()
 
@@ -100,6 +101,8 @@ func _hello(peer: int, b: StreamPeerBuffer) -> void:
 	if version != NetProto.VERSION or rules != (_rules & 0xffffffff):
 		_refuse(peer, "That game is running a different version.")
 		return
+	for existing: int in sim.order:
+		_last_id = maxi(_last_id, existing)
 	if sim.order.size() >= max_players:
 		if bots.is_empty():
 			_refuse(peer, "That game is full.")
@@ -111,9 +114,11 @@ func _hello(peer: int, b: StreamPeerBuffer) -> void:
 		_carry.append({"type": &"left", "id": retire, "name": gone.name})
 	if player_name == "":
 		player_name = "Player"
-	var id := 1
-	while sim.players.has(id):
-		id += 1
+	# An id is never handed out twice in one game, so nothing that remembers
+	# an id (a kill feed line, a figure on screen) can mistake the newcomer
+	# for whoever had it before.
+	_last_id += 1
+	var id := _last_id
 	sim.add_player(id, player_name)
 	# add_player reports the spawn into the event list, which the next step
 	# clears; carry it over so everyone still hears about it.

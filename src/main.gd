@@ -9,6 +9,7 @@ const MENU_FRIENDLY: Array[String] = ["name", "volume", "menu", "menu-shot", "me
 var _base: Dictionary = {}
 var _game: Game
 var _menu: Menu
+var _auto_steps: PackedStringArray = []
 
 
 func _ready() -> void:
@@ -18,6 +19,12 @@ func _ready() -> void:
 	for key: String in _base:
 		if not MENU_FRIENDLY.has(key):
 			straight_in = true
+	if _base.has("menu-auto"):
+		# An unattended walk through the menu, e.g. --menu-auto=solo,host. The other
+		# options are handed to each session it starts.
+		_auto_steps = str(_base["menu-auto"]).split(",", false)
+		_base.erase("menu-auto")
+		straight_in = false
 	if straight_in:
 		_start(_base, false)
 	else:
@@ -31,10 +38,9 @@ func _show_menu(message: String) -> void:
 	_menu.start_panel = str(_base.get("menu", ""))
 	_menu.chosen.connect(_on_chosen)
 	add_child(_menu)
-	if _base.has("menu-auto"):
-		# An unattended walk through the menu: do one thing, then carry on as usual.
-		var step := str(_base["menu-auto"])
-		_base.erase("menu-auto")
+	if not _auto_steps.is_empty():
+		var step := _auto_steps[0]
+		_auto_steps.remove_at(0)
 		await get_tree().create_timer(0.3).timeout
 		_menu.auto(step)
 	elif _base.has("menu-shot"):
@@ -45,6 +51,8 @@ func _on_chosen(options: Dictionary) -> void:
 	_menu.queue_free()
 	_menu = null
 	var o := _base.duplicate()
+	o.erase("menu")
+	o.erase("menu-shot")
 	o.merge(options, true)
 	_start(o, true)
 
