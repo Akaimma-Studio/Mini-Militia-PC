@@ -96,3 +96,277 @@ func test_state_from_another_map_is_refused() -> void:
 	check(not SimCodec.decode(b, SimCodec.encode(a)), "refused")
 	check(b.players.has(1) and b.tick == 0, "and the simulation is untouched")
 	check(not SimCodec.decode(b, PackedByteArray([1, 2, 3])), "garbage is refused")
+
+
+# --- A server and clients over a pretend network -----------------------------
+
+## Delivers packets late, out of step and sometimes not at all. Reliable
+## packets are never lost and keep their order, as on the real wire.
+class FakeNet:
+	extends RefCounted
+	var now: int = 0
+	var delay: int = 3
+	var jitter: int = 2
+	var loss: float = 0.0
+	var rng := RandomNumberGenerator.new()
+	var _queue: Array = []  # [due, order, target, peer, bytes]
+	var _count: int = 0
+	var _last_due: Dictionary = {}
+
+	func post(target: Callable, peer: int, bytes: PackedByteArray, reliable: bool) -> void:
+		if not reliable and rng.randf() < loss:
+			return
+		var due := now + delay + rng.randi_range(0, jitter)
+		if reliable:
+			var key := [target.get_object_id(), peer]
+			due = maxi(due, _last_due.get(key, 0))
+			_last_due[key] = due
+		_count += 1
+		_queue.append([due, _count, target, peer, bytes])
+
+	func deliver() -> void:
+		var ready: Array = []
+		var later: Array = []
+		for item: Array in _queue:
+			if item[0] <= now:
+				ready.append(item)
+			else:
+				later.append(item)
+		_queue = later
+		ready.sort_custom(func(x: Array, y: Array) -> bool: return x[0] < y[0] or (x[0] == y[0] and x[1] < y[1]))
+		for item: Array in ready:
+			var target: Callable = item[2]
+			if item[3] < 0:
+				target.call(item[4])
+			else:
+				target.call(item[3], item[4])
+
+
+## A server on Burrow Hill with bots, and clients that are themselves driven
+## by bot brains playing on their own predicted copy of the match.
+class Rig:
+	extends RefCounted
+	var net := FakeNet.new()
+	var server := NetServer.new()
+	var brains: Dictionary = {}
+	var clients: Array[NetClient] = []
+	var pilots: Array = []
+	var online: Array[bool] = []
+	var idle_all: bool = false
+	## tick -> the state bytes the server had at that tick
+	var history: Dictionary = {}
+	var shots_on_server: Dictionary = {}
+	var deaths_on_server: int = 0
+	var _tuning: Tuning
+	var _weapons: WeaponDB
+
+	func _init(tuning: Tuning, weapons: WeaponDB, bot_count: int, map_id: String = "burrow") -> void:
+		_tuning = tuning
+		_weapons = weapons
+		net.rng.seed = 77
+		server.sim = GameSim.new(tuning, weapons, MapLoader.load_map(map_id), 5)
+		server.sim.kill_limit = 0
+		server.map_id = map_id
+		server.bots = brains
+		server.send = func(peer: int, bytes: PackedByteArray, reliable: bool) -> void:
+			if online[peer]:
+				net.post(clients[peer].packet, -1, bytes, reliable)
+		server.drop = func(peer: int) -> void: online[peer] = false
+		for i in bot_count:
+			server.sim.add_player(i + 1, "bot%d" % (i + 1), true)
+			brains[i + 1] = BotBrain.new(i + 1, 0.6)
+
+	func join(player_name: String) -> NetClient:
+		var c := NetClient.new(_tuning, _weapons)
+		var peer := clients.size()
+		c.player_name = player_name
+		c.send = func(bytes: PackedByteArray, reliable: bool) -> void:
+			if online[peer]:
+				net.post(server.packet, peer, bytes, reliable)
+		clients.append(c)
+		online.append(true)
+		pilots.append(null)
+		c.connected()
+		return c
+
+	func leave(peer: int) -> void:
+		online[peer] = false
+		server.peer_left(peer)
+
+	func run(ticks: int) -> void:
+		for i in ticks:
+			net.now += 1
+			net.deliver()
+			var local := {}
+			for id: int in brains:
+				local[id] = InputFrame.new() if idle_all else brains[id].think(server.sim, server.sim.players[id])
+			server.step(local)
+			history[server.sim.tick] = SimCodec.encode(server.sim)
+			history.erase(server.sim.tick - 400)
+			for e in server.sim.events:
+				if e["type"] == &"shot":
+					shots_on_server[e["id"]] = int(shots_on_server.get(e["id"], 0)) + 1
+				elif e["type"] == &"died":
+					deaths_on_server += 1
+			for k in clients.size():
+				var c := clients[k]
+				if not online[k]:
+					continue
+				for n in c.ticks_to_run():
+					var frame := InputFrame.new()
+					if c.state == NetClient.State.PLAYING and not idle_all:
+						if pilots[k] == null:
+							pilots[k] = BotBrain.new(c.my_id, 0.7)
+						frame = pilots[k].think(c.sim, c.sim.players[c.my_id])
+					c.tick(frame)
+
+
+func test_input_frames_survive_the_wire_exactly() -> void:
+	var f := InputFrame.new()
+	f.move_x = -1.0
+	f.jet = true
+	f.fire = true
+	f.grenade = true
+	f.slot = 2
+	f.aim_angle = 1.2345678901
+	var q := NetProto.quantize(f)
+	check(q.move_x == -1.0 and q.jet and q.fire and q.grenade and not q.jump and not q.crouch and q.slot == 2, "flags and slot")
+	check(absf(q.aim_angle - f.aim_angle) < 0.000001, "aim to within a millionth of a radian")
+	var again := NetProto.quantize(q)
+	check(again.aim_angle == q.aim_angle and again.move_x == q.move_x, "a second trip changes nothing")
+
+
+func test_client_joins_and_sees_the_same_match() -> void:
+	var rig := Rig.new(real_tuning(), real_weapons(), 3)
+	var c := rig.join("Ada")
+	rig.run(40)
+	check(c.state == NetClient.State.PLAYING, "the client is playing within 40 ticks (state %d)" % c.state)
+	check(c.my_id == 4, "it was given the next free id (%d)" % c.my_id)
+	check(c.sim.order == rig.server.sim.order, "same roster: %s" % str(c.sim.order))
+	check(c.sim.players[4].name == "Ada", "its name arrived")
+	check(c.sim.players[1].is_bot and not c.sim.players[4].is_bot, "bots are known as bots")
+
+
+func test_prediction_stays_close_to_the_server_on_a_bad_link() -> void:
+	# 50 to 85 ms each way with one packet in twelve lost.
+	var rig := Rig.new(real_tuning(), real_weapons(), 3)
+	rig.net.loss = 0.08
+	var c := rig.join("Ada")
+	var mine := {}  # tick -> where the client thought it was
+	var total := 0.0
+	var worst := 0.0
+	var n := 0
+	var shots_shown := 0
+	var seen := {}
+	for i in 1500:
+		rig.run(1)
+		if c.state != NetClient.State.PLAYING:
+			continue
+		var me: PlayerState = c.sim.players[c.my_id]
+		mine[c.sim.tick] = me.pos if me.alive else Vector2.INF
+		for e in c.sim.events:
+			if e["type"] == &"shot" and e["id"] == c.my_id:
+				shots_shown += 1
+		# Compare with what the server turned out to have at a tick the client predicted earlier.
+		var t := rig.server.sim.tick
+		if mine.has(t) and not seen.has(t):
+			seen[t] = true
+			var truth: PlayerState = rig.server.sim.players[c.my_id]
+			if truth.alive and mine[t] != Vector2.INF:
+				var err: float = (mine[t] as Vector2).distance_to(truth.pos)
+				if err < 250.0:  # a respawn in between is not a prediction error
+					total += err
+					worst = maxf(worst, err)
+					n += 1
+			mine.erase(t)
+	var mean := total / maxf(1.0, n)
+	print("        prediction: mean error %.2f px, worst %.1f px over %d ticks; %d snapshots; worst self-correction %.1f px" % [
+		mean, worst, n, c.snapshots_seen, c.worst_self_correction])
+	check(n > 800, "the client predicted most ticks (%d compared)" % n)
+	check(mean < 6.0, "own position is predicted to within a few pixels on average (%.2f)" % mean)
+	var server_shots := int(rig.shots_on_server.get(c.my_id, 0))
+	print("        own shots: %d shown on the client, %d on the server" % [shots_shown, server_shots])
+	check(server_shots > 20, "the client fought (%d shots)" % server_shots)
+	check(absi(shots_shown - server_shots) <= maxi(4, server_shots / 12), "own shots are shown once each, not replayed (%d vs %d)" % [shots_shown, server_shots])
+
+
+func test_every_death_reaches_the_client_exactly_once() -> void:
+	var rig := Rig.new(real_tuning(), real_weapons(), 5)
+	rig.net.loss = 0.15
+	var c := rig.join("Ada")
+	rig.run(60)
+	check(c.state == NetClient.State.PLAYING, "playing")
+	var before := rig.deaths_on_server
+	var shown := 0
+	for i in 1500:
+		rig.run(1)
+		for e in c.sim.events:
+			if e["type"] == &"died":
+				shown += 1
+	rig.idle_all = true
+	for i in 60:
+		rig.run(1)
+		for e in c.sim.events:
+			if e["type"] == &"died":
+				shown += 1
+	var happened := rig.deaths_on_server - before
+	check(happened >= 3, "deaths happened (%d)" % happened)
+	check(shown == happened, "all %d deaths were shown, none twice (shown %d)" % [happened, shown])
+
+
+func test_with_quiet_inputs_the_client_matches_the_server_exactly() -> void:
+	var rig := Rig.new(real_tuning(), real_weapons(), 4)
+	rig.net.loss = 0.05
+	var a := rig.join("Ada")
+	var b := rig.join("Bo")
+	rig.run(500)
+	check(a.state == NetClient.State.PLAYING and b.state == NetClient.State.PLAYING, "both playing")
+	# Everyone lets go of the keys. Once the last real input has worked its way
+	# through, what a client predicts for tick T must be exactly what the server has at T.
+	rig.idle_all = true
+	rig.run(240)
+	var predicted := {}
+	for c: NetClient in [a, b]:
+		predicted[c] = [c.sim.tick, SimCodec.encode(c.sim)]
+	rig.run(40)
+	for c: NetClient in [a, b]:
+		var t: int = predicted[c][0]
+		check(t > rig.server.sim.tick - 60 and rig.history.has(t), "the client was ahead of the server by a few ticks (tick %d)" % t)
+		check(rig.history.get(t, PackedByteArray()) == predicted[c][1], "the state client %d predicted for tick %d is byte-for-byte what the server had" % [c.my_id, t])
+
+
+func test_joining_late_leaving_and_a_full_game() -> void:
+	var rig := Rig.new(real_tuning(), real_weapons(), 7)
+	var a := rig.join("Ada")
+	rig.run(60)
+	check(rig.server.sim.order.size() == 8, "seven bots and Ada make eight")
+	var b := rig.join("Bo")
+	rig.run(60)
+	check(b.state == NetClient.State.PLAYING, "Bo got in")
+	check(rig.server.sim.order.size() == 8 and rig.brains.size() == 6, "a bot stepped aside for Bo (%d players, %d bots)" % [rig.server.sim.order.size(), rig.brains.size()])
+	check(a.sim.order == rig.server.sim.order, "Ada sees the new roster")
+	var colours := {}
+	for id in rig.server.sim.order:
+		colours[rig.server.sim.players[id].color_index] = true
+	check(colours.size() == 8, "everyone has their own colour")
+	rig.leave(1)
+	rig.run(60)
+	check(not rig.server.sim.players.has(b.my_id), "Bo left the match on the server")
+	check(not a.sim.players.has(b.my_id), "and the copy Ada has")
+	# No bots left to replace: a second person fills it, a third is turned away.
+	var small := Rig.new(real_tuning(), real_weapons(), 0)
+	small.server.max_players = 2
+	var c1 := small.join("One")
+	var c2 := small.join("Two")
+	var c3 := small.join("Three")
+	small.run(60)
+	# The three hellos race each other across the network, so which two get in is not fixed.
+	var playing := 0
+	var turned_away := 0
+	for c: NetClient in [c1, c2, c3]:
+		if c.state == NetClient.State.PLAYING:
+			playing += 1
+		elif c.state == NetClient.State.REFUSED and c.refusal.contains("full"):
+			turned_away += 1
+	check(playing == 2, "two fit (%d playing)" % playing)
+	check(turned_away == 1, "the other is told the game is full (%d refused)" % turned_away)

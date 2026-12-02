@@ -89,7 +89,12 @@ func add_player(id: int, player_name: String, is_bot: bool = false) -> PlayerSta
 	p.id = id
 	p.name = player_name
 	p.is_bot = is_bot
-	p.color_index = order.size()
+	# The first colour nobody is wearing (people come and go in a network game).
+	var worn := {}
+	for other: int in order:
+		worn[(players[other] as PlayerState).color_index] = true
+	while worn.has(p.color_index):
+		p.color_index += 1
 	players[id] = p
 	order.append(id)
 	_spawn(p)
