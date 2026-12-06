@@ -10,7 +10,7 @@ extends RefCounted
 ## walking their script variables, so a field added later is carried without
 ## anyone remembering to list it here.
 
-const VERSION := 2
+const VERSION := 3
 
 static var _fields: Dictionary = {}  # Script -> Array of [name, type]
 
@@ -46,11 +46,16 @@ static func unsupported(obj: Object) -> Array[String]:
 ## build the same table from the same weapon file.
 static func name_table(weapons: WeaponDB) -> Array[StringName]:
 	var names: Array[StringName] = [&"", &"bullet", &"rocket", &"grenade"]
-	var ids: Array = weapons.defs.keys()
+	# Sorted as text. Sorting the names themselves orders them by where they
+	# happen to sit in memory, which differs between a PC and a phone: a phone
+	# then read the PC's "smg" as "barrel".
+	var ids: Array[String] = []
+	for id: StringName in weapons.defs.keys():
+		ids.append(String(id))
 	ids.sort()
-	for id: StringName in ids:
-		if not names.has(id):
-			names.append(id)
+	for id in ids:
+		if not names.has(StringName(id)):
+			names.append(StringName(id))
 	return names
 
 

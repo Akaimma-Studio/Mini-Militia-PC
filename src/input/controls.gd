@@ -28,6 +28,17 @@ const DEFAULTS := {
 	&"debug_overlay": [{"key": KEY_F3}],
 }
 
+## The same, for on-screen controls.
+const TOUCH_HELP: Array = [
+	["Left thumb", "Move; push up to fly, down to crouch or dive"],
+	["Right thumb", "Aim; push past the red ring to shoot"],
+	["Nade", "Throw a grenade"],
+	["Hit", "Melee"],
+	["Swap", "Next weapon"],
+	["R", "Reload early"],
+	["Tab (hold)", "Scoreboard"],
+]
+
 ## What the player is told, in the order it is shown on the pause screen.
 const HELP: Array = [
 	["W  or  Space", "Fly up (tap to hop)"],

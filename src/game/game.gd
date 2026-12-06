@@ -84,6 +84,8 @@ var join_codes: Array = []
 var _tuning: Tuning
 var _weapons: WeaponDB
 var _local_input := LocalInput.new()
+## On-screen controls, on phones and tablets (or with --touch).
+var _touch: TouchControls
 var _bots: Dictionary = {}  # id -> BotBrain
 var _autopilot: BotBrain = null
 var _autopilot_skill: float = 0.9
@@ -185,7 +187,7 @@ func _ready() -> void:
 
 	# Automated runs must never take the mouse away from whoever is at the PC,
 	# and must not play sound at them either (pass --sound to hear one anyway).
-	var automated := options.has("autopilot") or options.has("selftest") or options.has("tour") \
+	var automated := options.has("autopilot") or options.has("selftest") or options.has("touchtest") or options.has("tour") \
 			or options.has("no-grab") or options.has("shots")
 	_grab_mouse = not automated
 	_auto_pause = not automated
@@ -982,10 +984,28 @@ func _start_presentation() -> void:
 	if options.has("autopilot"):
 		_autopilot = BotBrain.new(local_id, _autopilot_skill)
 		view.aim_override_active = true
+	elif touch_mode():
+		var touch_layer := CanvasLayer.new()
+		touch_layer.layer = 11
+		add_child(touch_layer)
+		_touch = TouchControls.new()
+		_touch.can_copy = mode == Mode.HOST
+		touch_layer.add_child(_touch)
+		_touch.pause_pressed.connect(func() -> void: _set_paused(true))
+		_touch.resume_pressed.connect(func() -> void: _set_paused(false))
+		_touch.main_menu_pressed.connect(func() -> void: _end(""))
+		_touch.quit_pressed.connect(_quit)
+		_touch.copy_pressed.connect(_copy_code)
+		view.aim_override_active = true
+		hud.touch = true
 	if options.has("tour"):
 		var tour := ToyTour.new()
 		tour.game = self
 		add_child(tour)
+	if options.has("touchtest"):
+		var touch_test := TouchTest.new()
+		touch_test.game = self
+		add_child(touch_test)
 	if options.has("selftest"):
 		var test := SelfTest.new()
 		test.game = self
@@ -1035,7 +1055,30 @@ func _sample(me: PlayerState) -> InputFrame:
 		var frame := _autopilot.think(sim, me)
 		view.aim_override = me.shoulder() + Vector2.from_angle(frame.aim_angle) * 380.0
 		return frame
+	if _touch != null:
+		var touched := _touch.sample(me)
+		view.aim_override = me.shoulder() + Vector2.from_angle(touched.aim_angle) * 380.0
+		return touched
 	return _local_input.sample(me, view.aim_point())
+
+
+## True on a phone or tablet, or when asked for with --touch.
+func touch_mode() -> bool:
+	return options.has("touch") or OS.has_feature("mobile")
+
+
+func _set_paused(value: bool) -> void:
+	paused = value
+	if _touch != null:
+		_touch.paused = paused
+		_touch.queue_redraw()
+	_apply_mouse_mode()
+
+
+func _copy_code() -> void:
+	if not join_codes.is_empty():
+		DisplayServer.clipboard_set(join_codes[0][1])
+		hud.net_note = "Copied %s" % join_codes[0][1]
 
 
 func _local_tick() -> void:
@@ -1276,7 +1319,7 @@ func _process(_delta: float) -> void:
 			_render_gpu_total += RenderingServer.viewport_get_measured_render_time_gpu(vp)
 		_last_frame_usec = now
 	hud.paused = paused
-	hud.show_scores = Input.is_action_pressed(&"scoreboard")
+	hud.show_scores = Input.is_action_pressed(&"scoreboard") or (_touch != null and _touch.scores_held)
 	if view.aim_override_active:
 		hud.crosshair = get_viewport().get_canvas_transform() * view.aim_override
 	else:
@@ -1294,8 +1337,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if windowed else DisplayServer.WINDOW_MODE_WINDOWED)
 		return
 	if event.is_action_pressed(&"pause"):
-		paused = not paused
-		_apply_mouse_mode()
+		_set_paused(not paused)
 	elif event.is_action_pressed(&"fullscreen"):
 		var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
@@ -1308,9 +1350,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_M:
 				_end("")
 			KEY_C:
-				if not join_codes.is_empty():
-					DisplayServer.clipboard_set(join_codes[0][1])
-					hud.net_note = "Copied %s" % join_codes[0][1]
+				_copy_code()
 	elif not paused and sim != null and _autopilot == null:
 		# Weapon selection arrives as events (a wheel notch lasts less than a tick).
 		_local_input.handle_event(event, sim.players.get(local_id))
@@ -1338,14 +1378,22 @@ func _quit() -> void:
 	get_tree().quit()
 
 
+## The phone's Back gesture or button.
+func go_back() -> void:
+	if hud == null:
+		if _lobby == null:
+			_end("")  # still connecting: give up
+		return
+	_set_paused(not paused)
+
+
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST and _host_meet != null:
 		_quit()  # the window was closed while hosting: the same goodbye
 		return
 	# A network game does not stop because one window lost focus.
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and hud != null and _auto_pause and not paused and mode == Mode.SOLO:
-		paused = true
-		_apply_mouse_mode()
+		_set_paused(true)
 
 
 func _exit_tree() -> void:

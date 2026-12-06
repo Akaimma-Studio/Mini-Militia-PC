@@ -22,6 +22,19 @@ func _think(brains: Dictionary, sim: GameSim) -> Dictionary:
 	return inputs
 
 
+func test_weapon_names_travel_in_alphabetical_order() -> void:
+	# Both ends must number the names the same way on any machine, so the order
+	# may only depend on the text of the names.
+	var names := SimCodec.name_table(real_weapons())
+	var rest: Array[String] = []
+	for i in range(4, names.size()):
+		rest.append(String(names[i]))
+	var sorted := rest.duplicate()
+	sorted.sort()
+	check(rest == sorted and rest.size() >= 8, "weapon ids after the fixed four are alphabetical: %s" % str(rest))
+	check(names.slice(0, 4) == [&"", &"bullet", &"rocket", &"grenade"], "the fixed four come first")
+
+
 func test_every_state_field_can_be_carried() -> void:
 	var bad := SimCodec.unsupported(PlayerState.new()) + SimCodec.unsupported(Projectile.new())
 	check(bad.is_empty(), "fields the codec cannot carry: %s" % str(bad))

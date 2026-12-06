@@ -32,6 +32,15 @@ func _ready() -> void:
 		_show_menu("")
 
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		# The phone's Back: menu in a game, back to the first screen in the menu.
+		if _game != null:
+			_game.go_back()
+		elif _menu != null:
+			_menu.go_back()
+
+
 func _show_menu(message: String) -> void:
 	_menu = Menu.new()
 	_menu.message = message

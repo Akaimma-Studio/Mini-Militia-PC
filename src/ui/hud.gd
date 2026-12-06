@@ -34,6 +34,9 @@ var networked: bool = false
 var net_lines: Array[String] = []
 ## A short confirmation under those lines ("Copied ...").
 var net_note: String = ""
+## On-screen controls are in use: different hints, and the menu's buttons are
+## drawn by the controls themselves.
+var touch: bool = false
 ## Shown with the opening control hints: how others get in.
 var net_hint: String = ""
 
@@ -193,11 +196,15 @@ func _draw() -> void:
 			var a := clampf(_hint_left / 1.5, 0.0, 1.0)
 			if net_hint != "":
 				_text(Vector2(w * 0.5, h - 196.0), net_hint, 26, Color(GOLD, a), 0)
-			_text(Vector2(w * 0.5, h - 150.0),
-					"W or Space  fly      A / D  move      S  crouch or dive      Mouse  aim      Left button  shoot",
-					20, Color(TEXT, a), 0)
-			_text(Vector2(w * 0.5, h - 120.0),
-					"Right button  grenade      Middle button or V  melee      Wheel or 1 2 3  switch weapon      Esc  all controls",
+			if touch:
+				_text(Vector2(w * 0.5, h * 0.36), "Left thumb: move, push up to fly, down to crouch", 30, Color(TEXT, a), 0)
+				_text(Vector2(w * 0.5, h * 0.36 + 40.0), "Right thumb: aim, push further to shoot", 30, Color(TEXT, a), 0)
+			else:
+				_text(Vector2(w * 0.5, h - 150.0),
+						"W or Space  fly      A / D  move      S  crouch or dive      Mouse  aim      Left button  shoot",
+						20, Color(TEXT, a), 0)
+				_text(Vector2(w * 0.5, h - 120.0),
+						"Right button  grenade      Middle button or V  melee      Wheel or 1 2 3  switch weapon      Esc  all controls",
 					20, Color(TEXT, a), 0)
 	if _banner_left > 0.0 and sim.match_over_left <= 0.0:
 		var a := clampf(_banner_left / 0.4, 0.0, 1.0)
@@ -210,7 +217,8 @@ func _draw() -> void:
 	if paused:
 		draw_rect(Rect2(0, 0, w, h), Color(0.04, 0.05, 0.1, 0.62))
 		_text(Vector2(w * 0.5, h * 0.2), "MENU" if networked else "PAUSED", 84, TEXT, 0)
-		_text(Vector2(w * 0.5, h * 0.2 + 52.0), "Esc  resume          M  main menu          Q  quit to desktop", 24, DIM, 0)
+		if not touch:
+			_text(Vector2(w * 0.5, h * 0.2 + 52.0), "Esc  resume          M  main menu          Q  quit to desktop", 24, DIM, 0)
 		var y := h * 0.2 + 130.0
 		if networked:
 			_text(Vector2(w * 0.5, y - 36.0), "The match carries on while this is open.", 20, DIM, 0)
@@ -221,7 +229,7 @@ func _draw() -> void:
 				_text(Vector2(w * 0.5, y + 8.0), net_note, 22, TEXT, 0)
 				y += 36.0
 			y += 30.0
-		for row: Array in Controls.HELP:
+		for row: Array in (Controls.TOUCH_HELP if touch else Controls.HELP):
 			_text(Vector2(w * 0.5 - 24.0, y), row[0], 24, AMMO, 1)
 			_text(Vector2(w * 0.5 + 24.0, y), row[1], 24, TEXT)
 			y += 40.0

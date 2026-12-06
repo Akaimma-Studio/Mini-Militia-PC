@@ -122,8 +122,9 @@ func _ready() -> void:
 	_join.add_child(_button("Join", _start_joining))
 	_join.add_child(_button("Back", func() -> void: _show(_main)))
 
-	var foot := _label("F11  window or full screen", Hud.INK, 20)
-	column.add_child(foot)
+	if not OS.has_feature("mobile"):
+		var foot := _label("F11  window or full screen", Hud.INK, 20)
+		column.add_child(foot)
 
 	match start_panel:
 		"host":
@@ -155,6 +156,14 @@ func auto(step: String) -> void:
 		_start_joining()
 	else:
 		_go({})
+
+
+## The phone's Back: from a panel to the first screen; from there, out of the game.
+func go_back() -> void:
+	if _main.visible:
+		get_tree().quit()
+	else:
+		_show(_main)
 
 
 func _show(which: VBoxContainer) -> void:

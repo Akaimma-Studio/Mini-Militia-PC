@@ -10,7 +10,8 @@ extends RefCounted
 ## second (the whole simulation state plus everyone's current input), and
 ## EVENTS whenever something happened (reliable, so no kill ever goes missing).
 
-const VERSION := 2
+## 3: weapon names travel in alphabetical order (0.4.0); older copies are turned away.
+const VERSION := 3
 const DEFAULT_PORT := 27815
 const MAX_PLAYERS := 8
 ## Frames of input sent in every packet.
