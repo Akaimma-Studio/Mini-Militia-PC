@@ -114,6 +114,14 @@ func _ready() -> void:
 	inner.add_child(buttons)
 	if not _state.is_empty():
 		show_state(_state)
+	_pad_focus.call_deferred()
+	Input.joy_connection_changed.connect(func(_device: int, _connected: bool) -> void: _pad_focus())
+
+
+## With a controller, the big button (Start, or Ready) has focus, so A presses it.
+func _pad_focus() -> void:
+	if Controls.pad_connected() and is_inside_tree() and _action != null and get_viewport().gui_get_focus_owner() == null:
+		_action.grab_focus()
 
 
 ## Shows the lobby as it now is.

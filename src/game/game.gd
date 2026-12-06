@@ -187,7 +187,7 @@ func _ready() -> void:
 
 	# Automated runs must never take the mouse away from whoever is at the PC,
 	# and must not play sound at them either (pass --sound to hear one anyway).
-	var automated := options.has("autopilot") or options.has("selftest") or options.has("touchtest") or options.has("tour") \
+	var automated := options.has("autopilot") or options.has("selftest") or options.has("touchtest") or options.has("padtest") or options.has("tour") \
 			or options.has("no-grab") or options.has("shots")
 	_grab_mouse = not automated
 	_auto_pause = not automated
@@ -1002,6 +1002,10 @@ func _start_presentation() -> void:
 		var tour := ToyTour.new()
 		tour.game = self
 		add_child(tour)
+	if options.has("padtest"):
+		var pad_test := PadTest.new()
+		pad_test.game = self
+		add_child(pad_test)
 	if options.has("touchtest"):
 		var touch_test := TouchTest.new()
 		touch_test.game = self
@@ -1059,7 +1063,13 @@ func _sample(me: PlayerState) -> InputFrame:
 		var touched := _touch.sample(me)
 		view.aim_override = me.shoulder() + Vector2.from_angle(touched.aim_angle) * 380.0
 		return touched
-	return _local_input.sample(me, view.aim_point())
+	var frame := _local_input.sample(me, view.aim_point())
+	# Aiming with a controller's right stick: the camera and crosshair follow
+	# the stick, as they follow the mouse otherwise.
+	view.aim_override_active = _local_input.pad_aiming
+	if _local_input.pad_aiming:
+		view.aim_override = me.shoulder() + Vector2.from_angle(frame.aim_angle) * 380.0
+	return frame
 
 
 ## True on a phone or tablet, or when asked for with --touch.
@@ -1343,6 +1353,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
 	elif event.is_action_pressed(&"debug_overlay"):
 		hud.show_debug = not hud.show_debug
+	elif paused and event is InputEventJoypadButton and event.pressed:
+		match (event as InputEventJoypadButton).button_index:
+			JOY_BUTTON_BACK:
+				_end("")  # main menu
+			JOY_BUTTON_Y:
+				_copy_code()
 	elif paused and event is InputEventKey and event.pressed and not event.echo:
 		match event.physical_keycode:
 			KEY_Q:

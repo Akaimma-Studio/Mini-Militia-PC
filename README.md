@@ -81,6 +81,25 @@ yourself, the executable is `Godot_v4.7.2-stable_win64.exe` under
 
 Weapons, health and everything else on the map are picked up by walking over them.
 
+**With a game controller** (any pad Windows sees; button names here are Xbox ones). Plug it in at any
+time; the menus and the control list switch to it, and the mouse takes aiming back as soon as it moves.
+
+| Action | Controller |
+| --- | --- |
+| Move | Left stick, or the D-pad |
+| Fly | Push the left stick up, or hold A |
+| Crouch / dive | Pull the left stick down, or D-pad down |
+| Aim | Right stick (the aim stays where you leave it) |
+| Shoot / grenade | RT / LT |
+| Melee | B |
+| Switch weapon | RB or Y (next), LB (previous) |
+| Reload early | X |
+| Scoreboard | Hold Back |
+| Menu | Start; while it is open, Back goes to the main menu |
+| Menus | D-pad or left stick to move, A to press, B to go back |
+
+**On a phone** see [Android](#android).
+
 Bindings are defined in one table, [src/input/controls.gd](src/input/controls.gd). An in-game remapping
 screen is part of Milestone 5.
 
@@ -182,6 +201,9 @@ Runs without opening a window and exits non-zero on failure. Two parts:
   exactly, join codes, a server with clients over a pretend connection that delays, reorders and drops
   packets, the lobby, and meeting up by game code through a stand-in for the meeting point (the real
   service is never contacted by the tests).
+- **Controller test** (`--padtest`, 20 checks): the same, with controller sticks, triggers and buttons.
+- **Touch test** (`--touch --touchtest`, 18 checks, needs a window so not part of `test.bat`): the same,
+  with screen touches on the phone controls.
 - **Input self-test** (`--selftest`, 24 checks): feeds synthetic key, mouse-button and mouse-wheel events
   through the engine's normal input path and checks that the player really moves, crouches, flies, shoots,
   reloads, switches weapon, throws, swings and pauses.
@@ -327,6 +349,38 @@ server corrects it). Other players are shown where they will be if they keep doi
 at high ping a sudden turn shows up as a small slide. What you hit is decided on the host, as you saw it
 plus that guesswork; there is no extra rewinding for high-ping players yet.
 
+## Android
+
+The game also runs on Android phones and tablets (Android 7 and newer, 64-bit), with on-screen controls:
+
+- **Left thumb**, anywhere on the left half: a stick appears where you touch. Sideways moves, up flies
+  (a quick push hops), down crouches on the ground and dives in the air.
+- **Right thumb**, anywhere on the right half: aims. Pushed past the red ring it shoots, and keeps
+  shooting while held there.
+- **Buttons** on the right: Nade, Hit (melee), Swap (next weapon), R (reload). **II** on the left opens
+  the menu, **Tab** on the right shows the scoreboard while held. The phone's Back gesture opens the
+  menu too.
+
+A phone and a PC can play in the same game, either hosting, with the same game codes. The quiet opening
+described under hosting is Windows only, so a phone that cannot link directly goes through the relay a
+little sooner.
+
+**Installing:** copy `Jetbrawl.apk` to the phone and open it. Android asks once to allow installing
+apps from that source (the Files app, the browser); allow it, install, and the game appears with your
+other apps. It is not on the Play Store.
+
+**Building it:** `.\build_android.bat` writes `build\Jetbrawl.apk` (about 53 MB). It needs Java 17, the
+Android SDK, and Godot's Android export template, with the Java and Android SDK paths set in Godot's
+editor settings. The APK is signed with this PC's Android debug key, which is fine for installing it
+yourself; a phone only updates the app in place from an APK signed by the same key, so keep building
+it on the same PC (or uninstall the old one first). A Play Store release would need a proper release key.
+
+Checked on the Android emulator (Android 15, using this PC's graphics card): the menu, a round with both
+thumbs, and joining a PC host's lobby by game code and playing. That test found a real bug, now fixed:
+weapon names were numbered differently on a phone than on a PC. **Not** checked: a real phone. How fast
+it runs and how the controls feel under real thumbs need one. The emulator's software graphics mode
+draws nothing at all (its graphics driver refuses Godot's shaders); real phones use their own GPU.
+
 ## Building a standalone .exe
 
 ```powershell
@@ -355,7 +409,7 @@ loopback, and draws the menu and a round the same as the editor run.
 ```
 data/        tuning, weapons and maps (JSON)
 src/sim/     the game rules: movement, weapons, projectiles, damage, pickups, rounds, bots. No rendering, no input.
-src/input/   key bindings and the keyboard/mouse adapter
+src/input/   key and controller bindings, the keyboard/mouse/controller adapter, and the phone's touch controls
 src/view/    everything drawn in the world: characters, map, backdrop, pickups, camera, particles
 src/ui/      the HUD and the front menu
 src/net/     network play: protocol, server, predicting client, the ENet wire, game codes and the meeting point,

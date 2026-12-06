@@ -126,6 +126,7 @@ func _ready() -> void:
 		var foot := _label("F11  window or full screen", Hud.INK, 20)
 		column.add_child(foot)
 
+	Input.joy_connection_changed.connect(func(_device: int, _connected: bool) -> void: _focus_for_pad())
 	match start_panel:
 		"host":
 			_show(_host)
@@ -158,6 +159,23 @@ func auto(step: String) -> void:
 		_go({})
 
 
+## A controller moves between buttons only from one that has focus, so give
+## the first button on screen focus whenever a controller is plugged in.
+func _focus_for_pad() -> void:
+	if not Controls.pad_connected() or not is_inside_tree():
+		return
+	var focused := get_viewport().gui_get_focus_owner()
+	if focused != null and focused.is_visible_in_tree() and not focused is LineEdit:
+		return
+	for panel: VBoxContainer in [_main, _host, _join]:
+		if not panel.visible:
+			continue
+		for child in panel.get_children():
+			if child is Button and child.is_visible_in_tree():
+				(child as Button).grab_focus()
+				return
+
+
 ## The phone's Back: from a panel to the first screen; from there, out of the game.
 func go_back() -> void:
 	if _main.visible:
@@ -170,6 +188,7 @@ func _show(which: VBoxContainer) -> void:
 	_main.visible = which == _main
 	_host.visible = which == _host
 	_join.visible = which == _join
+	_focus_for_pad.call_deferred()
 	if which == _join:
 		_code.grab_focus()
 		_code.select_all()

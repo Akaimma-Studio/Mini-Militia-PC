@@ -18,6 +18,9 @@ PLAYING
   Middle button or V  melee                       Wheel or 1 2 3  switch weapon
   R  reload    Tab  scoreboard    Esc  menu and all controls    F11  window / full screen
 
+A game controller works too: left stick moves (up flies), right stick aims, RT shoots,
+LT throws a grenade, B melee, RB/LB switch weapon, X reload, Start opens the menu.
+
 
 PLAYING TOGETHER
 

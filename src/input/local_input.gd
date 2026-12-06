@@ -10,11 +10,17 @@ extends RefCounted
 
 var _frame := InputFrame.new()
 var _wanted_slot: int = -1
+## True when aiming is coming from a controller's right stick rather than the
+## mouse: whichever was used last wins.
+var pad_aiming: bool = false
+var _pad_angle: float = 0.0
 
 
 ## Feed every unhandled input event here. Needs the player to resolve
 ## "next" and "previous" into a slot number.
 func handle_event(event: InputEvent, me: PlayerState) -> void:
+	if event is InputEventMouseMotion and (event as InputEventMouseMotion).relative.length() > 2.0:
+		pad_aiming = false
 	if me == null or me.inv_ids.is_empty():
 		return
 	var count := me.inv_ids.size()
@@ -46,7 +52,14 @@ func sample(me: PlayerState, aim_point: Vector2) -> InputFrame:
 		if _wanted_slot >= me.inv_ids.size() or _wanted_slot == me.active_slot or not me.alive:
 			_wanted_slot = -1
 		_frame.slot = _wanted_slot
-		var d := aim_point - me.shoulder()
-		if d.length_squared() > 1.0:
-			_frame.aim_angle = d.angle()
+		var stick := Input.get_vector(&"aim_left", &"aim_right", &"aim_up", &"aim_down")
+		if stick.length() > 0.3:
+			pad_aiming = true
+			_pad_angle = stick.angle()
+		if pad_aiming:
+			_frame.aim_angle = _pad_angle
+		else:
+			var d := aim_point - me.shoulder()
+			if d.length_squared() > 1.0:
+				_frame.aim_angle = d.angle()
 	return _frame

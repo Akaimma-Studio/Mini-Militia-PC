@@ -199,6 +199,9 @@ func _draw() -> void:
 			if touch:
 				_text(Vector2(w * 0.5, h * 0.36), "Left thumb: move, push up to fly, down to crouch", 30, Color(TEXT, a), 0)
 				_text(Vector2(w * 0.5, h * 0.36 + 40.0), "Right thumb: aim, push further to shoot", 30, Color(TEXT, a), 0)
+			elif Controls.pad_connected():
+				_text(Vector2(w * 0.5, h - 150.0), "Left stick  move, up to fly      A  fly      Right stick  aim      RT  shoot      LT  grenade", 20, Color(TEXT, a), 0)
+				_text(Vector2(w * 0.5, h - 120.0), "B  melee      RB / LB  switch weapon      X  reload      Start  all controls", 20, Color(TEXT, a), 0)
 			else:
 				_text(Vector2(w * 0.5, h - 150.0),
 						"W or Space  fly      A / D  move      S  crouch or dive      Mouse  aim      Left button  shoot",
@@ -217,7 +220,9 @@ func _draw() -> void:
 	if paused:
 		draw_rect(Rect2(0, 0, w, h), Color(0.04, 0.05, 0.1, 0.62))
 		_text(Vector2(w * 0.5, h * 0.2), "MENU" if networked else "PAUSED", 84, TEXT, 0)
-		if not touch:
+		if Controls.pad_connected() and not touch:
+			_text(Vector2(w * 0.5, h * 0.2 + 52.0), "Start  resume          Back  main menu          (Esc, M and Q on the keyboard)", 24, DIM, 0)
+		elif not touch:
 			_text(Vector2(w * 0.5, h * 0.2 + 52.0), "Esc  resume          M  main menu          Q  quit to desktop", 24, DIM, 0)
 		var y := h * 0.2 + 130.0
 		if networked:
@@ -229,7 +234,7 @@ func _draw() -> void:
 				_text(Vector2(w * 0.5, y + 8.0), net_note, 22, TEXT, 0)
 				y += 36.0
 			y += 30.0
-		for row: Array in (Controls.TOUCH_HELP if touch else Controls.HELP):
+		for row: Array in (Controls.TOUCH_HELP if touch else (Controls.PAD_HELP if Controls.pad_connected() else Controls.HELP)):
 			_text(Vector2(w * 0.5 - 24.0, y), row[0], 24, AMMO, 1)
 			_text(Vector2(w * 0.5 + 24.0, y), row[1], 24, TEXT)
 			y += 40.0
