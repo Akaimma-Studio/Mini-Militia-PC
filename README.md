@@ -349,6 +349,34 @@ server corrects it). Other players are shown where they will be if they keep doi
 at high ping a sudden turn shows up as a small slide. What you hit is decided on the host, as you saw it
 plus that guesswork; there is no extra rewinding for high-ping players yet.
 
+## Mac
+
+The game runs on Macs with Apple Silicon (M1 and later) or Intel, on macOS 13 or newer for Apple Silicon
+and 11 or newer for Intel. Keyboard and mouse (or trackpad) work as on Windows, and so do game
+controllers. Macs play in the same games as PCs and phones.
+
+**Installing:** download `Jetbrawl-macos.zip`, open it, and drag `Jetbrawl.app` into Applications.
+The app is signed but not notarized by Apple (that needs a paid Apple developer account), so the first
+time macOS refuses to open it with a message that it cannot check it. Then:
+
+1. Open **System Settings > Privacy & Security**, scroll down to the message about Jetbrawl, and click
+   **Open Anyway**. Confirm with your password. After that it opens normally.
+2. Or, in Terminal: `xattr -dr com.apple.quarantine /Applications/Jetbrawl.app`
+
+When you host or join, macOS may ask whether Jetbrawl may find devices on your local network, and (if
+the firewall is on) whether it may accept incoming connections. Allow both, or other players cannot
+reach you. The quiet opening described under hosting needs Windows, so a Mac that cannot link directly
+goes through the relay a little sooner. The log file is in
+`~/Library/Application Support/Godot/app_userdata/Jetbrawl/logs/godot.log`.
+
+**Building it:** `.\build_mac.bat` writes `build\Jetbrawl-macos.zip` from this Windows PC. It needs
+Godot's macOS export template. The signature is ad-hoc, made by Godot itself.
+
+Checked from Windows only: the zip holds a universal program for Apple Silicon and Intel, both signed,
+marked executable, needing macOS 13 or newer on Apple Silicon. **Not** checked: running it on a Mac. Nobody
+has started it on one yet, and the steps above for getting past Gatekeeper are as Apple documents them
+for recent macOS, not tried on macOS 27.
+
 ## Android
 
 The game also runs on Android phones and tablets (Android 7 and newer, 64-bit), with on-screen controls:

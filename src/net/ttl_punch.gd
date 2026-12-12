@@ -24,10 +24,15 @@ var _thread: Thread
 var _command: String = ""
 
 
+## True where this works at all: PowerShell is a Windows program.
+static func available() -> bool:
+	return OS.has_feature("windows")
+
+
 ## `ip` must be a plain IPv4 address. It arrives from the other player's
 ## note, so it is checked here before it goes anywhere near a command line.
 func start(local_port: int, ip: String, port: int, hops: int) -> void:
-	if not _is_ipv4(ip) or local_port < 1 or local_port > 65535 or port < 1 or port > 65535:
+	if not available() or not _is_ipv4(ip) or local_port < 1 or local_port > 65535 or port < 1 or port > 65535:
 		done = true
 		return
 	_command = ("$ErrorActionPreference = 'Stop'; "

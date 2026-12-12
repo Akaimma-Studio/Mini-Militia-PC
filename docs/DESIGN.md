@@ -185,6 +185,13 @@ was refused by their router, and they did not want to run a tunnel program). The
   every other tick; each packet already carries the last eight frames. Measured from one PC: about
   95 ms added to the round trip. `tools/local_relay.gd` speaks the same frames on this PC so the game's
   side can be tested without the service.
+- **Platforms.** One code base, three builds from this Windows PC: Windows (`build.bat`), Android
+  (`build_android.bat`, debug-key signed) and macOS (`build_mac.bat`, a universal app with Godot's
+  built-in ad-hoc signature, since notarizing needs a paid Apple account). Platform differences are kept
+  to input (touch controls on phones, `OS.has_feature("mobile")`) and the quiet opening, which needs
+  PowerShell and so is skipped where `TtlPunch.available()` is false. A cross-platform test (emulator
+  joining a PC) found the codec numbering weapon names by memory order; names now travel in
+  alphabetical order.
 - Connections whose own side cannot be punched (symmetric NAT) are told so; with the relay that is now
   information rather than a dead end. UPnP and a tunnel address remain as manual ways in for a host who
   wants a direct link badly enough.

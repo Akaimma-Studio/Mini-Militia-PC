@@ -21,7 +21,6 @@ enum Mode { SOLO, HOST, CLIENT }
 const BOT_NAMES: Array[String] = ["Rivet", "Gasket", "Sprocket", "Dynamo", "Piston", "Ratchet", "Flange"]
 ## Ticks to wait for a host to answer before giving up.
 const CONNECT_TICKS := 8 * 60
-const BS := "\\"
 ## The same when joining by game code: the two routers may need a few tries.
 const CODE_CONNECT_TICKS := 14 * 60
 ## Joining by game code makes several attempts, each from a fresh port.
@@ -525,7 +524,9 @@ func _join_tick() -> void:
 				# try-from and tries narrow the attempts down, for experiments.
 				# Two players behind one router reach each other on the local network;
 				# the quiet attempts, which wait to hear the host from outside, are no use there.
-				var start_at := FIRST_PLAIN_ATTEMPT if (_join_meet.same_address or _join_meet.host_public.is_empty() or _loopback_only()) else 0
+				# The quiet tries need Windows (see TtlPunch); elsewhere start with the plain ones.
+				var start_at := FIRST_PLAIN_ATTEMPT if (_join_meet.same_address or _join_meet.host_public.is_empty() \
+						or _loopback_only() or not TtlPunch.available()) else 0
 				_first_attempt = clampi(int(options.get("try-from", start_at)), 0, ATTEMPTS.size() - 1)
 				_last_attempt = mini(ATTEMPTS.size() - 1, _first_attempt + maxi(1, int(options.get("tries", ATTEMPTS.size()))) - 1)
 				_attempt = _first_attempt
@@ -1265,7 +1266,7 @@ func _no_answer() -> String:
 	if _heard_moved > 0:
 		return found + "The host's packets reached this PC, but from a different port than the host announced (on %d of %d tries): the host's provider is moving its connections around, and the link could not be completed." % [_heard_moved, tries]
 	if tries > 0:
-		return found + "The two games could not link in %d tries, although both connections look able to, and nothing from the host was heard on this PC. Swapping who hosts is worth one try. What each try did is in the game's log file (godot.log, in %%APPDATA%%%sGodot%sapp_userdata%sJetbrawl%slogs)." % [tries, BS, BS, BS, BS]
+		return found + "The two games could not link in %d tries, although both connections look able to, and nothing from the host was heard on this PC. Swapping who hosts is worth one try. What each try did is in the game's log file: %s" % [tries, ProjectSettings.globalize_path("user://logs/godot.log")]
 	if host_nat == "ok":
 		return found + "Both internet connections look able to link directly, but the two games could not meet."
 	return found + "The host's game could not work out its own public address, so yours could not aim at it. Host the game yourself and send them your code."
